@@ -1,0 +1,2019 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" href="data:," />
+    <title>センタースピンを決めよう</title>
+    <style>
+      * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+      html, body { height: 100%; }
+      body {
+        margin: 0;
+        font-family: "Hiragino Maru Gothic ProN", "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif;
+        background: var(--bg);
+        color: var(--ink);
+        overscroll-behavior: none;
+        -webkit-user-select: none;
+        user-select: none;
+        -webkit-touch-callout: none;
+      }
+      :root {
+        --bg: #e7ebf2;
+        --panel: #f5f7fb;
+        --ink: #1d2433;
+        --sub: #5d6a80;
+        --line: #c9d2e0;
+        --accent: #d63a2f;
+        --gold: #d98e00;
+        --good: #0d9488;
+        --miss: #8a94a6;
+        --pill: rgba(245, 247, 251, 0.9);
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0c0f16;
+          --panel: #161b27;
+          --ink: #eef1f8;
+          --sub: #97a3ba;
+          --line: #2a3247;
+          --accent: #f0564a;
+          --gold: #f5b301;
+          --good: #2dd4bf;
+          --miss: #7c879e;
+          --pill: rgba(22, 27, 39, 0.9);
+        }
+      }
+      .app {
+        height: 100dvh;
+        display: flex;
+        flex-direction: column;
+        max-width: 880px;
+        margin: 0 auto;
+        padding: 10px 14px calc(10px + max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)));
+        gap: 8px;
+      }
+      header {
+        display: grid;
+        grid-template-columns: 1fr auto 1fr;
+        align-items: start;
+        gap: 8px;
+      }
+      .hud-label { font-size: 11px; font-weight: 700; letter-spacing: 0.14em; color: var(--sub); }
+      .score-value { font-size: 30px; font-weight: 900; line-height: 1.05; font-variant-numeric: tabular-nums; }
+      .stats { font-size: 11.5px; color: var(--sub); font-variant-numeric: tabular-nums; margin-top: 2px; white-space: nowrap; }
+      .combo-box { text-align: center; min-width: 92px; }
+      .combo-value {
+        font-size: 34px; font-weight: 900; line-height: 1.05; color: var(--accent);
+        font-variant-numeric: tabular-nums; display: inline-block;
+      }
+      .combo-value small { font-size: 13px; letter-spacing: 0.1em; margin-left: 2px; }
+      .combo-value.pop { animation: comboPop 0.28s ease-out; }
+      @keyframes comboPop {
+        0% { transform: scale(1.35); }
+        100% { transform: scale(1); }
+      }
+      .right-box { text-align: right; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+      .best-value { font-size: 20px; font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums; }
+      button {
+        min-height: 36px;
+        font: inherit; font-size: 13px; font-weight: 700;
+        color: var(--ink); background: var(--panel);
+        border: 1px solid var(--line); border-radius: 999px;
+        padding: 6px 14px; cursor: pointer;
+      }
+      button:active { transform: scale(0.96); }
+
+      .toolbar {
+        display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      }
+      .segmented {
+        display: inline-flex; padding: 3px; gap: 3px;
+        background: var(--panel); border: 1px solid var(--line); border-radius: 999px;
+      }
+      .segmented .mode-btn {
+        min-height: 34px; border: 0; background: transparent; color: var(--sub);
+        padding: 6px 16px; border-radius: 999px; font-size: 14px; font-weight: 800;
+      }
+      .segmented .mode-btn.active {
+        background: var(--accent); color: #fff;
+        box-shadow: 0 2px 8px rgba(214, 58, 47, 0.35);
+      }
+      .mode-hint { font-size: 12.5px; color: var(--sub); font-weight: 700; text-align: right; }
+
+      .stage {
+        position: relative;
+        flex: 1;
+        min-height: 380px;
+        border-radius: 20px;
+        overflow: hidden;
+        border: 1px solid var(--line);
+        touch-action: none;
+        cursor: pointer;
+      }
+      canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+
+      .overlay { position: absolute; pointer-events: none; }
+      .judgment {
+        top: 11%; left: 0; right: 0; text-align: center;
+        font-size: clamp(40px, 11vw, 64px); font-weight: 900; font-style: italic;
+        letter-spacing: 0.02em; opacity: 0;
+        text-shadow: 0 3px 0 rgba(0,0,0,0.18);
+      }
+      .judgment small { display: block; font-size: 15px; font-style: normal; font-weight: 800; letter-spacing: 0.08em; margin-top: 2px; }
+      .judgment.perfect { color: var(--gold); }
+      .judgment.good { color: var(--good); }
+      .judgment.miss { color: var(--miss); }
+      .judgment.slip { color: var(--accent); }
+      .judgment.show { animation: judgePop 0.9s ease-out forwards; }
+      @keyframes judgePop {
+        0% { opacity: 0; transform: scale(0.5) rotate(-4deg); }
+        18% { opacity: 1; transform: scale(1.12) rotate(1deg); }
+        30% { transform: scale(1) rotate(0deg); }
+        75% { opacity: 1; }
+        100% { opacity: 0; transform: translateY(-14px) scale(1); }
+      }
+      .turn-chip {
+        top: 12px; left: 50%; transform: translateX(-50%);
+        background: var(--pill); border: 1px solid var(--line); border-radius: 999px;
+        padding: 5px 16px; font-size: 14px; font-weight: 800; letter-spacing: 0.06em;
+        opacity: 0; transition: opacity 0.18s;
+        white-space: nowrap;
+      }
+      .turn-chip.on { opacity: 1; }
+      .prompt {
+        bottom: 14px; left: 50%; transform: translateX(-50%);
+        background: var(--pill); border: 1px solid var(--line); border-radius: 999px;
+        padding: 8px 18px; font-size: clamp(13.5px, 4vw, 16px); font-weight: 800; letter-spacing: 0.03em;
+        white-space: nowrap; max-width: 96%; text-align: center;
+      }
+      /* First-throws hint: a small translucent pill above the prompt,
+         shown only for the first three throws, then gone for good. */
+      .hint-pill {
+        bottom: 62px; left: 50%;
+        transform: translateX(-50%) translateY(4px);
+        width: max-content; max-width: 94%;
+        background: var(--pill); border: 1px solid var(--line); border-radius: 999px;
+        padding: 6px 14px; font-size: clamp(11px, 3.4vw, 12.5px); font-weight: 700;
+        letter-spacing: 0.02em; color: var(--sub); text-align: center;
+        opacity: 0; transition: opacity 0.35s ease, transform 0.35s ease;
+        backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+      }
+      .hint-pill.on { opacity: 0.92; transform: translateX(-50%) translateY(0); }
+      .prompt.shake { animation: shake 0.35s ease-in-out; }
+      @keyframes shake {
+        0%, 100% { transform: translateX(-50%); }
+        25% { transform: translateX(calc(-50% - 7px)); }
+        75% { transform: translateX(calc(-50% + 7px)); }
+      }
+
+      @media (max-width: 520px) {
+        .mode-hint { display: none; }
+        .toolbar { justify-content: center; }
+        .score-value { font-size: 26px; }
+        .combo-value { font-size: 30px; }
+        .combo-box { min-width: 76px; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .judgment.show, .combo-value.pop, .prompt.shake { animation-duration: 0.01s; }
+        .hint-pill { transition: none; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="app">
+      <header>
+        <div>
+          <div class="hud-label">SCORE</div>
+          <div class="score-value" id="score">0</div>
+          <div class="stats" id="stats">Perfect 0 ・ Good 0 ・ Miss 0</div>
+        </div>
+        <div class="combo-box">
+          <div class="hud-label">COMBO</div>
+          <div class="combo-value" id="combo">0<small>回</small></div>
+        </div>
+        <div class="right-box">
+          <div>
+            <div class="hud-label">BEST</div>
+            <div class="best-value" id="best">0</div>
+          </div>
+          <button id="soundBtn" type="button" aria-label="音のオン・オフ">音 ON</button>
+        </div>
+      </header>
+
+      <div class="toolbar">
+        <div class="segmented" role="group" aria-label="操作モード切替">
+          <button id="modeBoth" class="mode-btn" type="button" aria-pressed="false">両手モード</button>
+          <button id="modeLr" class="mode-btn active" type="button" aria-pressed="true">左右モード</button>
+        </div>
+        <div class="mode-hint" id="modeHint">左右の腕を別々に動かす</div>
+      </div>
+
+      <div class="stage" id="stage" role="application" aria-label="シガーボックスのセンタースピン。画面左半分のドラッグで左腕、右半分のドラッグで右腕を動かします。">
+        <canvas id="cv"></canvas>
+        <div class="overlay turn-chip" id="turnChip"></div>
+        <div class="overlay judgment" id="judgment" aria-live="polite"></div>
+        <div class="overlay hint-pill" id="hintPill"></div>
+        <div class="overlay prompt" id="prompt">沈んで、両腕を振り上げる</div>
+      </div>
+    </div>
+
+    <script>
+      (function () {
+        "use strict";
+        var stage = document.getElementById("stage");
+        var cv = document.getElementById("cv");
+        var ctx = cv.getContext("2d");
+        var scoreEl = document.getElementById("score");
+        var statsEl = document.getElementById("stats");
+        var comboEl = document.getElementById("combo");
+        var bestEl = document.getElementById("best");
+        var judgmentEl = document.getElementById("judgment");
+        var promptEl = document.getElementById("prompt");
+        var hintEl = document.getElementById("hintPill");
+        var turnChip = document.getElementById("turnChip");
+        var soundBtn = document.getElementById("soundBtn");
+        var modeBothBtn = document.getElementById("modeBoth");
+        var modeLrBtn = document.getElementById("modeLr");
+        var modeHint = document.getElementById("modeHint");
+        var reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        var darkMq = window.matchMedia("(prefers-color-scheme: dark)");
+
+        var W = 0, H = 0;
+        function resize() {
+          var r = stage.getBoundingClientRect();
+          var dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+          var oldW = W, oldH = H;
+          W = r.width; H = r.height;
+          cv.width = Math.round(W * dpr);
+          cv.height = Math.round(H * dpr);
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          if (oldW > 0 && oldH > 0 && (Math.abs(W - oldW) > 1 || Math.abs(H - oldH) > 1)) {
+            if (G.state === "ready" || G.state === "caught") {
+              body.crouch = 0; body.target = 0;
+              arms.forEach(function (arm) {
+                var h = homePos(arm.side);
+                arm.x = arm.tx = h.x; arm.y = arm.ty = h.y; arm.vx = 0; arm.vy = 0;
+              });
+              centers.forEach(function (c) {
+                if (c.state === "held") { var p = heldCenterPos(c); c.x = p.x; c.y = p.y; }
+              });
+            } else {
+              var sx = W / oldW, sy = H / oldH;
+              arms.forEach(function (arm) {
+                arm.x *= sx; arm.tx *= sx; arm.y *= sy; arm.ty *= sy;
+              });
+              centers.forEach(function (c) { c.x *= sx; c.y *= sy; });
+            }
+          }
+          clampArms();
+        }
+        window.addEventListener("resize", resize);
+
+        function palette() {
+          if (darkMq.matches) {
+            return {
+              bgTop: "#1b2236", bgBot: "#0d1018", spot: "rgba(255,214,150,0.13)",
+              floor: "#232b40", floorLine: "rgba(255,255,255,0.14)",
+              curtain: "rgba(120,30,40,0.35)", sleeve: "#3a4c74", cuff: "#e8ecf4",
+              glove: "#f2f4f8", gloveLine: "rgba(20,26,40,0.5)",
+              guide: "rgba(220,228,245,0.55)", shadow: "rgba(0,0,0,0.45)",
+              accent: "#f0564a", chipBg: "rgba(22,27,39,0.9)", chipInk: "#eef1f8",
+              skin: "#f0c297", hair: "#2b2118", shirt: "#27536b", pants: "#333d55", shoe: "#e8ecf4"
+            };
+          }
+          return {
+            bgTop: "#f6f8fc", bgBot: "#d7dfea", spot: "rgba(255,196,110,0.20)",
+            floor: "#bcc8da", floorLine: "rgba(30,42,66,0.18)",
+            curtain: "rgba(160,44,52,0.20)", sleeve: "#33456e", cuff: "#ffffff",
+            glove: "#ffffff", gloveLine: "rgba(30,42,66,0.45)",
+            guide: "rgba(40,54,80,0.45)", shadow: "rgba(30,42,66,0.28)",
+            accent: "#d63a2f", chipBg: "rgba(245,247,251,0.92)", chipInk: "#1d2433",
+            skin: "#f4c69b", hair: "#3a2a1c", shirt: "#2e6b84", pants: "#3d4a68", shoe: "#ffffff"
+          };
+        }
+
+        // ---------- geometry ----------
+        function geom() {
+          var bw = Math.min(W * 0.17, H * 0.185, 132);
+          return {
+            bw: bw, bh: bw * 0.62, gap: 4,
+            cx: W / 2, rowY: H * 0.60, floorY: H * 0.88
+          };
+        }
+        function gravity() { return 0.00092 * Math.max(0.75, H / 560); }
+        function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+
+        // ---------- state ----------
+        var mode = "lr"; // "lr" | "both"
+        var G = {
+          state: "ready", // ready | flying | squeezing | caught | missed
+          score: 0, combo: 0, best: 0,
+          counts: { perfect: 0, good: 0, miss: 0 },
+          stateT: 0, cycleStart: 0,
+          strength: { "-1": 0, "1": 0 },
+          turns: { "-1": 0, "1": 0 },
+          squeeze: null, // {t0, dur, armsFrom, armsCatch, centersFrom, centersCatch, angleFrom, angleTo}
+          missPhase: "fall", landedAt: 0,
+          holdOpenSince: 0, holdWarn: false,
+          soloThrowAt: 0, // LR mode: when the first center left alone
+          squash: 0,
+          hintDone: 0, // throws finished; hints show only while this is < 3
+          dragHintDone: 0, // both-mode throws finished; the drag finger shows while < 3
+          throwActive: false, // a throw has left the hands and not yet resolved
+          variant: 0 // per-throw spin variant, shared by both centers
+        };
+        // Body / knees: crouch 1 = deep squat, 0 = standing, negative = extended up.
+        // chase is the both-hands-mode body offset while the boxes are in
+        // the air: dragging down sinks the whole body (person, arms, end
+        // boxes and the catch line together) so the falling boxes can be
+        // met lower and later, letting the spin advance into alignment;
+        // dragging up stretches to meet them earlier. Positive = sunk.
+        var body = { crouch: 0, target: 0, extendUntil: 0, absorbUntil: 0,
+                     chase: 0, chaseTarget: 0, chaseBase: 0 };
+        function kneeDrop() { return body.crouch * Math.min(30, H * 0.05); }
+        function chaseY() { return mode === "both" ? body.chase : 0; }
+        function bodyDrop() { return kneeDrop() + chaseY(); }
+        function chaseLimits() {
+          var g = geom();
+          return {
+            up: Math.min(H * 0.10, g.bh * 1.35),
+            down: Math.max(24, Math.min(H * 0.17, g.floorY - g.rowY - g.bh * 0.85))
+          };
+        }
+        function clampChase(v) {
+          var lim = chaseLimits();
+          return clamp(v, -lim.up, lim.down);
+        }
+        // The height at which the pinch is judged; it travels with the body.
+        function catchY() { return geom().rowY + chaseY(); }
+
+        function makeArm(side) {
+          return { side: side, x: 0, y: 0, tx: 0, ty: 0, vx: 0, vy: 0, pointerId: null, keyUntil: 0, upTimes: [] };
+        }
+        function makeCenter(side) {
+          return {
+            side: side, x: 0, y: 0, vx: 0, vy: 0, angle: 0, angVel: 0, variant: 0,
+            state: "held", // held | flying | falling | settled | recover
+            fromX: 0, fromY: 0, fromAngle: 0, bounceCoolUntil: 0, launchedAt: 0
+          };
+        }
+        var arms = [makeArm(-1), makeArm(1)];
+        var centers = [makeCenter(-1), makeCenter(1)];
+        function armOf(side) { return side < 0 ? arms[0] : arms[1]; }
+        function centerOf(side) { return side < 0 ? centers[0] : centers[1]; }
+        var particles = [];
+        var floaters = [];
+
+        function homePos(side) {
+          var g = geom();
+          return { x: g.cx + side * (g.bw * 1.5 + g.gap * 1.5), y: g.rowY + chaseY() + kneeDrop() * 0.7 };
+        }
+        function rowPos(side) {
+          var g = geom();
+          return { x: g.cx + side * (g.bw / 2 + g.gap / 2), y: g.rowY + chaseY() + kneeDrop() * 0.7 };
+        }
+        function clampArmTarget(arm) {
+          var g = geom();
+          var minX = g.bw / 2 + 4, maxX = W - g.bw / 2 - 4;
+          if (arm.side < 0) arm.tx = clamp(arm.tx, minX, g.cx - g.bw * 0.52);
+          else arm.tx = clamp(arm.tx, g.cx + g.bw * 0.52, maxX);
+          arm.ty = clamp(arm.ty, H * 0.30, g.floorY - g.bh * 0.55);
+        }
+        function clampArms() {
+          arms.forEach(function (arm) {
+            if (!arm.x && !arm.y) { var h = homePos(arm.side); arm.x = arm.tx = h.x; arm.y = arm.ty = h.y; }
+            clampArmTarget(arm);
+            arm.x = clamp(arm.x, 0, W); arm.y = clamp(arm.y, 0, H);
+          });
+        }
+        // How far the end boxes have opened beyond the width that can
+        // still pinch the two center boxes (0 = safely holding).
+        function holdExcess() {
+          var g = geom();
+          var innerGap = (armOf(1).x - g.bw / 2) - (armOf(-1).x + g.bw / 2);
+          var centersWidth = g.bw * 2 + g.gap;
+          return innerGap - centersWidth - g.gap * 2; // home position = 0
+        }
+        function heldCenterPos(c) {
+          var g = geom();
+          var home = homePos(c.side), row = rowPos(c.side), arm = armOf(c.side);
+          var openOut = Math.max(0, (home.x - arm.x) * -c.side); // how far the arm opened outward
+          // As the hands open too far the centers lose their pinch and sag.
+          var sag = 0;
+          if (mode === "lr" && (G.state === "ready" || G.state === "caught")) {
+            sag = Math.min(g.bh * 0.24, Math.max(0, holdExcess()) * 0.4);
+          }
+          // Left behind by a one-sided throw: it sags as the grace runs out.
+          if (mode === "lr" && G.state === "flying" && G.soloThrowAt) {
+            var soloElapsed = performance.now() - G.soloThrowAt;
+            sag = Math.max(sag, Math.min(g.bh * 0.2, soloElapsed / SOLO_GRACE_MS * g.bh * 0.2));
+          }
+          return {
+            x: row.x + c.side * Math.min(g.bw * 0.16, openOut * 0.12),
+            y: row.y + (arm.y - home.y) * 0.28 + sag
+          };
+        }
+
+        // Spin: how many turns the box makes by the time it falls back to
+        // the catch line, as a continuous function of throw strength
+        // (strength already includes the flick's acceleration and the
+        // knee load). The coefficient is deliberately low, so an ordinary
+        // swipe barely gets the box turning; only a throw whose strength
+        // is pushed past 1 by a sharp acceleration reaches high turn
+        // counts. Sweet spots where it lands exactly on a half-turn
+        // multiple: ½ turn at strength ~0.37, 1 turn at ~0.75,
+        // 1½ turns at ~1.08. Throwing harder than a sweet spot overshoots
+        // the alignment, so more rotation is a risk as well as a bonus.
+        // Strength used to cap at 1.35 (~1.9 turns); the cap is now much
+        // higher so a genuinely fast swipe keeps gaining height, air
+        // time and rotation instead of flattening out. Below 1.35 the
+        // spin and lift curves are exactly as before, so an ordinary
+        // swipe flies the same; past 1.35 both keep rising with
+        // diminishing returns — lift saturates with the apex near the
+        // top of the stage, while the spin keeps climbing to ~2.8 turns
+        // (2 turns at strength ~1.40, 2½ at ~1.88).
+        // LR mode: the two centers must leave almost together. If only
+        // one side throws, the other has this long to follow; past it,
+        // the one left behind loses its support and drops (Miss).
+        var SOLO_GRACE_MS = 150;
+        var STRENGTH_MAX = 2.15;
+        var STRENGTH_OLD_MAX = 1.35;
+        function spinTurns(strength) {
+          var s = clamp(strength, 0, STRENGTH_MAX);
+          if (s <= STRENGTH_OLD_MAX) return 0.14 + 1.24 * Math.pow(s, 1.25);
+          return 1.944 + (s - STRENGTH_OLD_MAX) * 1.05;
+        }
+        // How high above its launch point the box rises. Linear up to
+        // the old cap, then easing toward ~0.545 * H, which puts the
+        // apex just below the top edge from the usual launch height.
+        function liftForStrength(s) {
+          if (s <= STRENGTH_OLD_MAX) return H * (0.16 + 0.23 * s);
+          return H * (0.4705 + 0.075 * (1 - Math.exp(-(s - STRENGTH_OLD_MAX) / 0.45)));
+        }
+        // Deviation from the nearest pinchable orientation (short edge to
+        // the pinch = every half turn), in degrees, 0..90. Variant 2 also
+        // carries an out-of-plane component, so its effective deviation
+        // grows faster away from alignment: the pinchable window is much
+        // narrower even though the glow cue still marks it.
+        function angleErrorDeg(c) {
+          var a = Math.abs(c.angle) % Math.PI;
+          var planar = Math.min(a, Math.PI - a) * 180 / Math.PI;
+          if (c.variant !== 2) return planar;
+          var tilt = Math.abs(Math.sin(c.angle)) * 62;
+          return Math.min(90, Math.sqrt(planar * planar + tilt * tilt));
+        }
+        function actualTurns(c) { return Math.abs(c.angle) / (Math.PI * 2); }
+        function formatTurns(t) { return t.toFixed(1) + "回転"; }
+        function setPrompt(t) { if (promptEl.textContent !== t) promptEl.textContent = t; }
+        function shakePrompt(t) {
+          setPrompt(t);
+          promptEl.classList.remove("shake"); void promptEl.offsetWidth; promptEl.classList.add("shake");
+        }
+        // First-three-throws hint: one short line that follows the flow
+        // of play (stance -> in the air), worded per mode. The second
+        // throw's stance introduces the short-edge catch instead, while
+        // there is time to read it. Hidden while a judgment plays, and
+        // gone entirely once three throws have resolved (a fresh page
+        // load starts the count over).
+        var hintShown = null;
+        function updateHint() {
+          var text = "";
+          if (G.hintDone < 3) {
+            var throwNo = G.hintDone + 1;
+            if (G.state === "ready" || G.state === "caught") {
+              text = throwNo === 2 ? "短辺を挟める向きでキャッチ" :
+                mode === "lr" ? "左右の指で腕を動かして、同時に上に振り上げる" :
+                "上にスワイプで投げる";
+            } else if (G.state === "flying") {
+              if (mode === "lr" && centers.some(function (c) { return c.state === "held"; })) {
+                text = "もう片方もすぐ振り上げる";
+              } else {
+                text = mode === "lr" ? "腕を開いて迎えに行き、内側へ閉じて挟む" :
+                  "上下ドラッグでしゃがんで追いかけ、タップで挟む";
+              }
+            }
+          }
+          if (text !== hintShown) {
+            hintShown = text;
+            if (text) hintEl.textContent = text;
+            hintEl.classList.toggle("on", !!text);
+          }
+        }
+        // A throw resolves exactly once, by catch or by miss; dropping
+        // the held row without throwing does not spend a hint throw.
+        function resolveHintThrow() {
+          if (G.throwActive) {
+            G.hintDone += 1;
+            // The drag finger counts both-mode throws on their own, so
+            // it still teaches the chase drag to someone who switches
+            // over after playing LR mode first.
+            if (mode === "both") G.dragHintDone += 1;
+            G.throwActive = false;
+          }
+        }
+        function showJudgment(kind, main, sub) {
+          judgmentEl.className = "overlay judgment " + kind;
+          judgmentEl.innerHTML = main + (sub ? "<small>" + sub + "</small>" : "");
+          void judgmentEl.offsetWidth;
+          judgmentEl.classList.add("show");
+        }
+        function updateHud(popCombo) {
+          scoreEl.textContent = G.score.toLocaleString("ja-JP");
+          statsEl.textContent = "Perfect " + G.counts.perfect + " ・ Good " + G.counts.good + " ・ Miss " + G.counts.miss;
+          comboEl.innerHTML = G.combo + "<small>回</small>";
+          bestEl.textContent = G.best;
+          if (popCombo && G.combo > 0) {
+            comboEl.classList.remove("pop"); void comboEl.offsetWidth; comboEl.classList.add("pop");
+          }
+        }
+        function updateTurnChip() {
+          var parts = [];
+          centers.forEach(function (c) {
+            if (c.state !== "flying") return;
+            if (mode === "both" && c.side > 0) return; // both sides spin together
+            var err = angleErrorDeg(c);
+            var mark = err <= 18 ? " ◎" : err <= 40 ? " ○" : "";
+            parts.push((mode === "lr" ? (c.side < 0 ? "左" : "右") : "") +
+              formatTurns(actualTurns(c)) + mark);
+          });
+          if (parts.length) {
+            var text = parts.join(" ・ ");
+            if (turnChip.textContent !== text) turnChip.textContent = text;
+            turnChip.classList.add("on");
+          } else {
+            turnChip.classList.remove("on");
+          }
+        }
+
+        // ---------- sound ----------
+        var audio = null, soundOn = true;
+        function ensureAudio() {
+          if (!audio) {
+            try { audio = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { audio = null; }
+          }
+          if (audio && audio.state === "suspended") audio.resume();
+        }
+        function tone(freqA, freqB, dur, type, gain, delay) {
+          if (!soundOn || !audio) return;
+          var t0 = audio.currentTime + (delay || 0);
+          var o = audio.createOscillator(), g = audio.createGain();
+          o.type = type;
+          o.frequency.setValueAtTime(freqA, t0);
+          o.frequency.exponentialRampToValueAtTime(Math.max(30, freqB), t0 + dur);
+          g.gain.setValueAtTime(gain, t0);
+          g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+          o.connect(g); g.connect(audio.destination);
+          o.start(t0); o.stop(t0 + dur + 0.02);
+        }
+        soundBtn.addEventListener("click", function () {
+          soundOn = !soundOn;
+          soundBtn.textContent = soundOn ? "音 ON" : "音 OFF";
+          if (soundOn) ensureAudio();
+        });
+
+        // ---------- throw / catch / miss ----------
+        function burst(x, y, colors, n, speed) {
+          if (reduced) n = Math.ceil(n / 3);
+          for (var i = 0; i < n; i++) {
+            var a = Math.random() * Math.PI * 2;
+            var v = (0.3 + Math.random() * 0.7) * speed;
+            particles.push({
+              x: x, y: y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 0.12,
+              life: 0, ttl: 480 + Math.random() * 380,
+              size: 2.5 + Math.random() * 3.5,
+              color: colors[i % colors.length]
+            });
+          }
+        }
+        function flyingCenters() {
+          return centers.filter(function (c) { return c.state === "flying"; });
+        }
+        // Launch one center box. From here it is a plain projectile:
+        // outward velocity is kept, gravity is the only force, and it
+        // never drifts back toward the middle on its own.
+        function launchCenter(side, strength, now, outwardVel) {
+          var c = centerOf(side);
+          if (c.state !== "held") return false;
+          if (G.state !== "ready" && G.state !== "flying" && G.state !== "caught") return false;
+          // Too late to rescue a one-sided throw: the center left behind
+          // has already lost its support, so this side cannot join in.
+          if (mode === "lr" && G.state === "flying" && G.soloThrowAt &&
+              now - G.soloThrowAt > SOLO_GRACE_MS) {
+            startMiss("solo", now);
+            return false;
+          }
+          var g = geom();
+          var s = clamp(strength, 0.18, STRENGTH_MAX);
+          var pos = heldCenterPos(c);
+          c.x = pos.x; c.y = pos.y;
+          var lift = liftForStrength(s);
+          // However high the hands already are when the throw lets go,
+          // keep the apex on stage (near the top, never past it).
+          lift = Math.min(lift, Math.max(H * 0.18, pos.y - Math.max(g.bh * 0.65, H * 0.05)));
+          var grav = gravity();
+          c.vy = -Math.sqrt(2 * grav * lift);
+          var returnTime = 2 * Math.abs(c.vy) / grav;
+          // Outward drift: stronger throws separate a little further, but
+          // only about half as much as before — the two centers stay close
+          // (no force pulls them back; they just drift apart slowly).
+          var extra = g.bw * (0.20 + 0.28 * Math.min(s, 1)) + clamp(outwardVel || 0, 0, 1.2) * 7;
+          var maxCenterOffset = W / 2 - g.bw * 1.5 - 12;
+          var maxExtra = Math.max(10, maxCenterOffset - Math.abs(c.x - g.cx));
+          extra = Math.min(extra, maxExtra);
+          c.vx = side * (extra / returnTime);
+          // Angular velocity comes from the throw strength (which carries
+          // the flick's acceleration and knee load), not snapped to a
+          // half-turn: only near a sweet-spot strength does the box come
+          // back with its short edge to the pinch.
+          var turns = spinTurns(s);
+          G.turns[String(side)] = turns;
+          G.strength[String(side)] = s;
+          // Roll the spin variant once per throw: the first center to
+          // leave decides it, and the other center launched in the same
+          // cycle (staggered in LR mode) shares it. Variants never stack.
+          var firstLaunch = flyingCenters().length === 0;
+          if (firstLaunch) {
+            var roll = Math.random();
+            G.variant = roll < 0.05 ? 2 : roll < 0.30 ? 1 : 0;
+          }
+          c.variant = G.variant;
+          c.angle = 0;
+          // Normally left CCW / right CW; variant 1 flips both directions.
+          var dir = G.variant === 1 ? -side : side;
+          c.angVel = dir * turns * Math.PI * 2 / returnTime;
+          c.launchedAt = now;
+          c.state = "flying";
+          G.throwActive = true;
+          if (mode === "lr") {
+            // First center out alone starts the grace clock; the second
+            // one joining in time clears it.
+            G.soloThrowAt = firstLaunch && centerOf(-side).state === "held" ? now : 0;
+          }
+          G.holdOpenSince = 0;
+          G.holdWarn = false;
+          if (G.state !== "flying") { G.state = "flying"; G.cycleStart = now; }
+          G.squash = 0;
+          body.chaseTarget = 0; body.chaseBase = 0;
+          body.extendUntil = now + 200; // knees extend through the throw
+          updateTurnChip();
+          tone(300 + s * 160, 720 + s * 260, 0.2, "sine", 0.05, 0);
+          if (mode === "lr") {
+            setPrompt(flyingCenters().length >= 2 ? "外で迎えて、光る向きで閉じる" : "もう片方もすぐ振り上げる！");
+          } else {
+            setPrompt("タップで挟む・上下ドラッグで追う");
+          }
+          return true;
+        }
+        // A pinch attempt: position/timing grade comes from the caller,
+        // orientation grade from the spin. The final grade is the worse
+        // of the two; pinching a box that is more than 40 degrees off a
+        // half-turn alignment makes it slip out and drop, however good
+        // the position was.
+        function beginSqueeze(positionKind, now, snap) {
+          var g = geom();
+          var cy = snap ? snap.catchY : catchY();
+          var flying = flyingCenters();
+          if (!flying.length) return false;
+          // A one-sided throw can never be caught successfully: while
+          // the other center is still held the pinch does not count,
+          // and once the grace has run out it is a Miss.
+          if (mode === "lr" && centers.some(function (c) { return c.state === "held"; })) {
+            if (G.soloThrowAt && now - G.soloThrowAt > SOLO_GRACE_MS) startMiss("solo", now);
+            return false;
+          }
+          G.soloThrowAt = 0;
+          var worstErr = 0, avgTurns = 0;
+          flying.forEach(function (c) {
+            // A tap is judged by where the boxes were when the finger
+            // landed, not when it lifted, so tap timing feels unchanged
+            // even though the tap/drag decision happens on release.
+            var angle = snap && snap.centers[c.side] ? snap.centers[c.side].angle : c.angle;
+            worstErr = Math.max(worstErr, angleErrorDeg({ angle: angle, variant: c.variant }));
+            avgTurns += Math.abs(angle) / (Math.PI * 2);
+          });
+          avgTurns /= flying.length;
+          if (worstErr > 40) { startMiss("slip", now); return false; }
+          resolveHintThrow();
+          var angleKind = worstErr <= 18 ? "perfect" : "good";
+          var kind = positionKind === "perfect" && angleKind === "perfect" ? "perfect" : "good";
+          G.combo += 1;
+          if (G.combo > G.best) G.best = G.combo;
+          // Variant 2 is far harder to land, so its spin bonus is tripled
+          // (shown only as a larger number, with no label).
+          var bonusScale = flying.some(function (c) { return c.variant === 2; }) ? 3 : 1;
+          var turnBonus = Math.round(avgTurns * 120 * bonusScale);
+          var base = kind === "perfect" ? 300 : 100;
+          var pts = base + (G.combo - 1) * 10 + turnBonus;
+          G.score += pts;
+          G.counts[kind] += 1;
+          G.state = "squeezing";
+          G.stateT = now;
+          G.squash = 1;
+          body.absorbUntil = now + 260; // knees absorb the catch
+          turnChip.classList.remove("on");
+          var armsFrom = {}, armsCatch = {}, centersFrom = {}, centersCatch = {};
+          var angleFrom = {}, angleTo = {};
+          arms.forEach(function (arm) {
+            armsFrom[arm.side] = { x: arm.x, y: arm.y };
+            var c = centerOf(arm.side);
+            if (c.state === "flying") {
+              armsCatch[arm.side] = { x: c.x + arm.side * (g.bw + g.gap + 2), y: clamp(c.y, cy - g.bh, cy + g.bh) };
+            } else {
+              armsCatch[arm.side] = { x: arm.x, y: arm.y };
+            }
+          });
+          centers.forEach(function (c) {
+            centersFrom[c.side] = { x: c.x, y: c.y };
+            centersCatch[c.side] = c.state === "flying"
+              ? { x: c.x + c.vx * 70, y: clamp(c.y + c.vy * 70, cy - g.bh * 1.2, cy + g.bh * 0.4) }
+              : { x: c.x, y: c.y };
+            angleFrom[c.side] = c.angle;
+            angleTo[c.side] = Math.round(c.angle / Math.PI) * Math.PI; // short edge to the pinch
+          });
+          G.squeeze = {
+            t0: now, dur: 300,
+            armsFrom: armsFrom, armsCatch: armsCatch,
+            centersFrom: centersFrom, centersCatch: centersCatch,
+            angleFrom: angleFrom, angleTo: angleTo
+          };
+          var sub = formatTurns(avgTurns) + " ・ 回転ボーナス +" + turnBonus;
+          if (kind === "perfect") sub += " ・ ぴったり！";
+          else if (angleKind === "good" && positionKind === "perfect") sub += " ・ 向きは少しズレ";
+          else if (positionKind === "good" && angleKind === "perfect") sub += " ・ 位置は少しズレ";
+          showJudgment(kind, kind === "perfect" ? "Perfect!" : "Good", sub);
+          floaters.push({ x: g.cx, y: cy - g.bh * 1.15, text: "+" + pts, life: 0, ttl: 850, color: kind === "perfect" ? "#e8a100" : "#0d9488" });
+          var colors = kind === "perfect" ? ["#f5b301", "#ffd94d", "#f0564a", "#ffffff"] : ["#2dd4bf", "#ffffff"];
+          flying.forEach(function (c) { burst(c.x, c.y, colors, kind === "perfect" ? 20 : 10, 0.32); });
+          setPrompt(mode === "lr" ? "ナイス！ 沈んで次を振り上げる" : "ナイス！ 沈んで次を投げる");
+          if (kind === "perfect") { tone(880, 880, 0.12, "sine", 0.07, 0); tone(1318, 1318, 0.2, "sine", 0.07, 0.09); }
+          else tone(540, 400, 0.1, "triangle", 0.08, 0);
+          updateHud(true);
+          return true;
+        }
+        function startMiss(reason, now) {
+          if (G.state === "missed" || G.state === "squeezing") return;
+          if (G.state === "caught" && reason !== "opened") return;
+          resolveHintThrow();
+          G.combo = 0;
+          G.counts.miss += 1;
+          G.state = "missed";
+          G.stateT = now;
+          G.missPhase = "fall";
+          G.holdOpenSince = 0;
+          G.holdWarn = false;
+          G.soloThrowAt = 0;
+          centers.forEach(function (c) {
+            if (reason === "solo" && c.state === "held") {
+              // Left behind by a one-sided throw: no pinch holds it up
+              // any more, so it drops straight to the floor.
+              c.state = "falling";
+              c.vx = c.side * 0.03;
+              c.vy = 0.02;
+              c.angVel = c.side * 0.0007;
+            }
+            if (c.state === "flying") {
+              c.state = "falling";
+              if (reason === "slip") {
+                // Pinched at a slant: the box squirts out sideways.
+                c.vx += c.side * 0.14;
+                c.vy = Math.max(c.vy, 0.08);
+                c.angVel *= 1.25;
+                burst(c.x, c.y, ["#f0564a", "rgba(160,170,190,0.8)"], 8, 0.18);
+              }
+            }
+          });
+          if (reason === "early") {
+            arms.forEach(function (arm) { var h = homePos(arm.side); arm.tx = h.x; arm.ty = h.y; });
+          }
+          turnChip.classList.remove("on");
+          showJudgment(reason === "slip" ? "slip" : "miss", "Miss",
+            reason === "slip" ? "回転が合ってない… 滑って落ちた" :
+            reason === "early" ? "早すぎて空を挟んだ…" :
+            reason === "solo" ? "片方だけ飛んだ…" :
+            reason === "opened" ? "手が開いて真ん中が落ちた…" : "迎えに行けず落とした…");
+          setPrompt(reason === "slip" ? "短辺が合う向き（光る瞬間）で挟もう" :
+            reason === "solo" ? "両腕そろえて振り上げよう" : "落とした… 構え直そう");
+          if (reason === "slip") tone(720, 170, 0.24, "sine", 0.05, 0);
+          tone(240, 110, 0.28, "sawtooth", 0.035, 0);
+          updateHud(false);
+        }
+        // Tap assist (both modes). Judged by where the boxes are, since
+        // they no longer come back to a fixed point on their own.
+        function attemptAssistCatch(now, snap) {
+          if (G.state !== "flying") return;
+          var g = geom();
+          var cy = snap ? snap.catchY : catchY();
+          var flying = flyingCenters();
+          if (!flying.length) return;
+          function snapOf(c) { return snap && snap.centers[c.side] ? snap.centers[c.side] : c; }
+          var tooEarly = flying.some(function (c) {
+            var s = snapOf(c);
+            return s.vy < -0.06 || s.y < cy - g.bh * 1.9;
+          });
+          if (tooEarly) {
+            if (mode === "both") startMiss("early", now);
+            else {
+              arms.forEach(function (arm) { var h = homePos(arm.side); arm.tx = h.x; arm.ty = h.y; });
+              shakePrompt("まだ早い… 開いて迎えよう");
+            }
+            return;
+          }
+          var perfect = flying.every(function (c) {
+            var s = snapOf(c);
+            return Math.abs(s.y - cy) < g.bh * 0.85 && s.vy > 0;
+          });
+          beginSqueeze(perfect ? "perfect" : "good", now, snap);
+        }
+        // Manual catch in LR mode: arms outside the falling boxes,
+        // closing inward until the end boxes pinch them.
+        function checkManualCatch(now) {
+          if (mode !== "lr" || G.state !== "flying") return;
+          var g = geom();
+          var flying = flyingCenters();
+          if (!flying.length) return;
+          if (flying.some(function (c) { return c.vy < -0.04; })) return; // still rising
+          var totalClosing = 0, ok = true, perfect = true;
+          flying.forEach(function (c) {
+            var arm = armOf(c.side);
+            var gap = c.side < 0
+              ? (c.x - g.bw / 2) - (arm.x + g.bw / 2)
+              : (arm.x - g.bw / 2) - (c.x + g.bw / 2);
+            var yErr = Math.abs(c.y - arm.y);
+            var closing = c.side < 0 ? arm.vx : -arm.vx;
+            totalClosing += Math.max(0, closing);
+            if (gap < -g.bw * 0.28 || gap > 18 || yErr > g.bh * 0.95) ok = false;
+            if (yErr > g.bh * 0.45 || gap > 11 || Math.abs(c.y - g.rowY) > g.bh * 0.85) perfect = false;
+          });
+          if (ok && totalClosing > 0.1) beginSqueeze(perfect ? "perfect" : "good", now);
+        }
+        // LR mode, holding the row: if the hands open wider than the
+        // width that can pinch the center boxes, the centers lose their
+        // support and drop. A little slack plus a short grace period keep
+        // small drag jitter from dropping them, and a fast upward swing
+        // (the throw) is exempt — only slowly opening while holding drops.
+        function checkHoldDrop(now) {
+          if (mode !== "lr" || (G.state !== "ready" && G.state !== "caught") ||
+              centers.some(function (c) { return c.state !== "held"; })) {
+            G.holdOpenSince = 0;
+            return;
+          }
+          var g = geom();
+          var tolerance = Math.max(15, g.bw * 0.17);
+          var excess = holdExcess();
+          var swingingUp = arms.some(function (arm) { return arm.vy < -0.22; });
+          if (excess > tolerance * 0.55 && !swingingUp) {
+            if (!G.holdWarn) { G.holdWarn = true; setPrompt("開きすぎ！ 真ん中が落ちる"); }
+          } else if (G.holdWarn && excess <= tolerance * 0.35) {
+            G.holdWarn = false;
+            setPrompt(readyPrompt());
+          }
+          if (excess <= tolerance || swingingUp) {
+            G.holdOpenSince = 0;
+            return;
+          }
+          if (!G.holdOpenSince) { G.holdOpenSince = now; return; }
+          if (now - G.holdOpenSince < 110) return;
+          centers.forEach(function (c) {
+            c.state = "falling";
+            c.vx = c.side * 0.03;
+            c.vy = 0.02;
+            c.angVel = c.side * 0.0007;
+          });
+          startMiss("opened", now);
+        }
+
+        // LR mode, one-sided throw: if the second center has not
+        // followed within the grace period, the one left behind drops
+        // and the throw that did leave just falls with it — Miss.
+        function checkSoloThrow(now) {
+          if (mode !== "lr" || G.state !== "flying" || !G.soloThrowAt) return;
+          if (now - G.soloThrowAt <= SOLO_GRACE_MS) return;
+          if (!centers.some(function (c) { return c.state === "held"; })) {
+            G.soloThrowAt = 0;
+            return;
+          }
+          startMiss("solo", now);
+        }
+
+        // ---------- input ----------
+        var pointers = {}; // id -> track
+        function stagePoint(e) {
+          var r = stage.getBoundingClientRect();
+          return { x: e.clientX - r.left, y: e.clientY - r.top };
+        }
+        function velocityOf(track, endT, windowMs) {
+          var pts = track.points.filter(function (pt) { return pt.t <= endT; });
+          if (pts.length < 2) return { vx: 0, vy: 0 };
+          var first = pts[0];
+          for (var i = 0; i < pts.length; i++) {
+            if (pts[i].t >= endT - windowMs) { first = pts[i]; break; }
+            first = pts[i];
+          }
+          var last = pts[pts.length - 1];
+          var dt = last.t - first.t;
+          if (dt < 12) return { vx: 0, vy: 0 };
+          return { vx: (last.x - first.x) / dt, vy: (last.y - first.y) / dt };
+        }
+        // Throw strength from finger speed + acceleration (how sharply
+        // the flick speeds up) + how deep the knees were loaded. The
+        // acceleration bonus can add up to 0.44, and strength itself may
+        // exceed 1, which is the only way to reach 1½ turns and beyond.
+        // Speed is read over a short 55ms window so a sharp flick
+        // registers close to its real speed at the moment the throw
+        // triggers, instead of being averaged down by the slow start of
+        // the swipe. Up to ~1.0 px/ms the conversion is unchanged, so an
+        // ordinary swipe throws as before; past that, each extra bit of
+        // finger speed counts more than double (the fastBonus term), so
+        // swiping faster keeps paying off in height and rotation right
+        // up to the raised STRENGTH_MAX instead of hitting the old cap.
+        function flickStrength(track, now) {
+          var vel = velocityOf(track, now, 55);
+          var speedUp = Math.max(0, -vel.vy);
+          var older = velocityOf(track, now - 80, 90);
+          var accel = (speedUp - Math.max(0, -older.vy)) / 80; // px/ms^2 upward
+          var accelBonus = clamp(accel * 24, 0, 0.44);
+          var crouchBonus = clamp(track.maxCrouch, 0, 1) * 0.18;
+          var fastBonus = Math.max(0, speedUp - 1.0) * 0.6;
+          return {
+            strength: clamp(0.16 + speedUp * 0.42 + fastBonus + accelBonus + crouchBonus, 0.2, STRENGTH_MAX),
+            speedUp: speedUp,
+            vel: vel
+          };
+        }
+        function readyPrompt() {
+          return mode === "lr" ? "沈んで、両腕を振り上げる" : "沈んで、両手で振り上げる";
+        }
+        function resetCycle() {
+          G.state = "ready";
+          G.throwActive = false; // mode switch mid-throw: same hint throw, new wording
+          G.variant = 0;
+          G.squeeze = null;
+          G.holdOpenSince = 0;
+          G.holdWarn = false;
+          G.soloThrowAt = 0;
+          body.crouch = 0; body.target = 0; body.extendUntil = 0; body.absorbUntil = 0;
+          body.chase = 0; body.chaseTarget = 0; body.chaseBase = 0;
+          centers.forEach(function (c) {
+            c.state = "held"; c.angle = 0; c.vx = 0; c.vy = 0; c.angVel = 0; c.variant = 0;
+            var p = heldCenterPos(c); c.x = p.x; c.y = p.y;
+          });
+          arms.forEach(function (arm) {
+            var h = homePos(arm.side);
+            arm.x = arm.tx = h.x; arm.y = arm.ty = h.y; arm.vx = 0; arm.vy = 0; arm.pointerId = null;
+          });
+          pointers = {};
+          turnChip.classList.remove("on");
+          setPrompt(readyPrompt());
+        }
+        function setMode(next) {
+          mode = next;
+          modeBothBtn.classList.toggle("active", mode === "both");
+          modeLrBtn.classList.toggle("active", mode === "lr");
+          modeBothBtn.setAttribute("aria-pressed", mode === "both" ? "true" : "false");
+          modeLrBtn.setAttribute("aria-pressed", mode === "lr" ? "true" : "false");
+          if (mode === "lr") {
+            modeHint.textContent = "左右の腕を別々に動かす";
+            stage.setAttribute("aria-label", "シガーボックスのセンタースピン。画面左半分のドラッグで左腕、右半分のドラッグで右腕を動かします。");
+          } else {
+            modeHint.textContent = "両手で投げ、しゃがんで追って挟む";
+            stage.setAttribute("aria-label", "シガーボックスのセンタースピン。両手で上にスワイプして投げ、投げた後は上下ドラッグで身体ごと沈んで箱を追いかけ、タップでキャッチします。");
+          }
+          resetCycle();
+        }
+        modeBothBtn.addEventListener("click", function () { ensureAudio(); setMode("both"); });
+        modeLrBtn.addEventListener("click", function () { ensureAudio(); setMode("lr"); });
+
+        // Chase dragging (both mode, boxes in the air): once a finger has
+        // moved far enough vertically it stops being a tap candidate and
+        // starts carrying the body. Several fingers average out, and the
+        // base is rebased whenever fingers join or leave so the body
+        // never jumps. Releasing the drag leaves the body where it is —
+        // it only returns to the stance height after a catch or a miss.
+        function activeChaseTracks() {
+          return Object.keys(pointers).map(function (id) { return pointers[id]; })
+            .filter(function (t) { return t.chaseActive; });
+        }
+        function chaseAvgDy(tracks) {
+          var sum = 0;
+          tracks.forEach(function (t) { sum += t.y - t.startY; });
+          return tracks.length ? sum / tracks.length : 0;
+        }
+        function rebaseChase() {
+          var tracks = activeChaseTracks();
+          body.chaseBase = body.chaseTarget - chaseAvgDy(tracks) * 1.15;
+        }
+        function refreshChaseTarget() {
+          var tracks = activeChaseTracks();
+          if (!tracks.length) return;
+          body.chaseTarget = clampChase(body.chaseBase + chaseAvgDy(tracks) * 1.15);
+        }
+        function rebasePointers() {
+          Object.keys(pointers).forEach(function (id) {
+            var track = pointers[id];
+            var arm = armOf(track.side);
+            track.startX = track.x; track.startY = track.y;
+            track.anchorX = track.x; track.anchorY = track.y;
+            track.minY = track.y; track.maxY = track.y;
+            track.armStartX = arm.x; track.armStartY = arm.y;
+            track.thrown = false; track.maxCrouch = 0;
+            track.chaseActive = false; track.snap = null;
+          });
+        }
+
+        stage.addEventListener("pointerdown", function (e) {
+          e.preventDefault();
+          ensureAudio();
+          var now = performance.now();
+          var p = stagePoint(e);
+          var side = p.x < W / 2 ? -1 : 1;
+          var arm = armOf(side);
+          if (mode === "lr" && arm.pointerId !== null) return;
+          var track = {
+            id: e.pointerId, side: side,
+            startX: p.x, startY: p.y, x: p.x, y: p.y,
+            minY: p.y, maxY: p.y, startT: now,
+            points: [{ x: p.x, y: p.y, t: now }],
+            anchorX: p.x, anchorY: p.y,
+            armStartX: arm.x, armStartY: arm.y,
+            maxCrouch: body.crouch, thrown: false,
+            chaseActive: false,
+            // Both mode while flying: remember the boxes as they are at
+            // finger-down. A short tap is judged from this snapshot; a
+            // vertical drag turns into chasing with the whole body.
+            snap: (mode === "both" && G.state === "flying") ? {
+              catchY: catchY(),
+              centers: centers.reduce(function (acc, c) {
+                acc[c.side] = { y: c.y, vy: c.vy, angle: c.angle };
+                return acc;
+              }, {})
+            } : null
+          };
+          pointers[e.pointerId] = track;
+          if (mode === "lr") arm.pointerId = e.pointerId;
+          try { stage.setPointerCapture(e.pointerId); } catch (err) {}
+        });
+        stage.addEventListener("pointermove", function (e) {
+          var track = pointers[e.pointerId];
+          if (!track) return;
+          e.preventDefault();
+          var now = performance.now();
+          var p = stagePoint(e);
+          track.x = p.x; track.y = p.y;
+          track.minY = Math.min(track.minY, p.y);
+          track.maxY = Math.max(track.maxY, p.y);
+          track.points.push({ x: p.x, y: p.y, t: now });
+          if (track.points.length > 40) track.points.shift();
+          track.maxCrouch = Math.max(track.maxCrouch, body.crouch);
+          var flick = flickStrength(track, now);
+          var upFromLow = track.maxY - p.y;
+
+          if (mode === "lr") {
+            var arm = armOf(track.side);
+            arm.tx = track.armStartX + (p.x - track.anchorX);
+            arm.ty = track.armStartY + (p.y - track.anchorY);
+            clampArmTarget(arm);
+            // Rebase at the limits so reversing direction responds at once.
+            track.anchorX = p.x - (arm.tx - track.armStartX);
+            track.anchorY = p.y - (arm.ty - track.armStartY);
+            if (centerOf(track.side).state === "held" && (G.state === "ready" || G.state === "flying" || G.state === "caught")) {
+              if (flick.speedUp >= 0.62 && upFromLow >= 30) {
+                var outwardVel = track.side * flick.vel.vx;
+                if (launchCenter(track.side, flick.strength, now, outwardVel)) track.thrown = true;
+              }
+            }
+          } else if (G.state === "flying") {
+            // Boxes in the air: vertical drag carries the whole body.
+            if (!track.chaseActive && Math.abs(p.y - track.startY) > 10) {
+              track.chaseActive = true;
+              track.snap = null;
+              rebaseChase();
+            }
+            if (track.chaseActive) refreshChaseTarget();
+          } else {
+            // Both-hands mode: arms dip/open with the swipe, knees load
+            // on the way down, and a sharp upward flick throws both.
+            if (G.state === "ready" || G.state === "caught") {
+              var dy = p.y - track.startY;
+              arms.forEach(function (a) {
+                var h = homePos(a.side);
+                a.tx = h.x + a.side * clamp(-dy, 0, 60) * 0.35;
+                a.ty = h.y + clamp(dy, -50, 70) * 0.55;
+                clampArmTarget(a);
+              });
+              if (flick.speedUp >= 0.62 && upFromLow >= 30) {
+                // If the other hand is also swiping, average the two.
+                var strengths = [flick.strength];
+                Object.keys(pointers).forEach(function (id) {
+                  var other = pointers[id];
+                  if (other !== track) {
+                    var f2 = flickStrength(other, now);
+                    if (f2.speedUp > 0.3) strengths.push(f2.strength);
+                  }
+                });
+                var avg = strengths.reduce(function (a, b) { return a + b; }, 0) / strengths.length;
+                launchCenter(-1, avg, now, 0.3);
+                launchCenter(1, avg, now, 0.3);
+                track.thrown = true;
+              }
+            }
+          }
+        });
+        function endPointer(e, cancelled) {
+          var track = pointers[e.pointerId];
+          if (!track) return;
+          delete pointers[e.pointerId];
+          var now = performance.now();
+          var p = stagePoint(e);
+          var moved = Math.hypot(p.x - track.startX, p.y - track.startY);
+          var duration = now - track.startT;
+          if (mode === "lr") {
+            var arm = armOf(track.side);
+            if (arm.pointerId === e.pointerId) arm.pointerId = null;
+            if (!cancelled && G.state === "flying" && duration < 240 && moved < 14) {
+              attemptAssistCatch(now); // tap assist
+              return;
+            }
+            // Swing up and let go: a slower but long upward drag still throws.
+            if (!cancelled && !track.thrown && centerOf(track.side).state === "held" &&
+                (G.state === "ready" || G.state === "flying" || G.state === "caught")) {
+              var flick = flickStrength(track, now);
+              if (track.maxY - p.y >= 85 && duration < 700 && flick.speedUp > 0.26) {
+                launchCenter(track.side, Math.max(0.3, flick.strength), now, track.side * flick.vel.vx);
+                return;
+              }
+            }
+            if (G.state === "ready" || G.state === "caught") {
+              // Released after loading the knees without throwing: settle back.
+              var home = homePos(track.side);
+              if (arm.ty > home.y + 16) { arm.tx = home.x; arm.ty = home.y; }
+            }
+          } else if (G.state === "flying") {
+            // Short, still touch = tap to pinch (judged from the
+            // finger-down snapshot). Anything else was a chase drag:
+            // the body stays at the height it was dragged to.
+            var wasChase = track.chaseActive;
+            track.chaseActive = false;
+            if (wasChase) rebaseChase();
+            if (!cancelled && track.snap && duration < 320 && moved < 16) {
+              attemptAssistCatch(now, track.snap);
+            }
+            return;
+          } else {
+            if (track.chaseActive) { track.chaseActive = false; rebaseChase(); }
+            if (!cancelled && !track.thrown && (G.state === "ready" || G.state === "caught")) {
+              var flick2 = flickStrength(track, now);
+              if (track.maxY - p.y >= 85 && duration < 700 && flick2.speedUp > 0.26) {
+                var s = Math.max(0.3, flick2.strength);
+                launchCenter(-1, s, now, 0.3);
+                launchCenter(1, s, now, 0.3);
+                return;
+              }
+              arms.forEach(function (a) { var h = homePos(a.side); a.tx = h.x; a.ty = h.y; });
+              if (moved < 14 && duration < 240) shakePrompt(readyPrompt());
+            }
+          }
+        }
+        stage.addEventListener("pointerup", function (e) { endPointer(e, false); });
+        stage.addEventListener("pointercancel", function (e) { endPointer(e, true); });
+        stage.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+        stage.addEventListener("dblclick", function (e) { e.preventDefault(); });
+
+        var keys = {};
+        window.addEventListener("keydown", function (e) {
+          var now = performance.now();
+          if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].indexOf(e.code) >= 0) e.preventDefault();
+          if (e.repeat) return;
+          keys[e.code] = true;
+          ensureAudio();
+          if (e.code === "Space") {
+            if (G.state === "flying") attemptAssistCatch(now);
+          } else if (mode === "both" && (e.code === "ArrowUp" || e.code === "KeyW")) {
+            if (G.state === "ready" || G.state === "caught") {
+              launchCenter(-1, 0.75, now, 0.3); // 1-turn sweet spot
+              launchCenter(1, 0.75, now, 0.3);
+            }
+          } else if (mode === "lr") {
+            // A tap nudges the arm; holding the key keeps it moving.
+            var nudges = {
+              KeyA: [-1, -16, 0], KeyD: [-1, 16, 0], KeyW: [-1, 0, -16], KeyS: [-1, 0, 16],
+              ArrowLeft: [1, -16, 0], ArrowRight: [1, 16, 0], ArrowUp: [1, 0, -16], ArrowDown: [1, 0, 16]
+            };
+            var n = nudges[e.code];
+            if (n) {
+              var arm = armOf(n[0]);
+              arm.tx += n[1]; arm.ty += n[2];
+              arm.keyUntil = now + 450;
+              clampArmTarget(arm);
+              if (n[2] < 0 && centerOf(arm.side).state === "held") {
+                arm.upTimes = arm.upTimes.filter(function (t) { return now - t < 900; });
+                arm.upTimes.push(now);
+                if (arm.upTimes.length >= 4) {
+                  arm.upTimes = [];
+                  launchCenter(arm.side, 0.75, now, 0.25);
+                }
+              }
+            }
+          }
+        });
+        window.addEventListener("keyup", function (e) { keys[e.code] = false; });
+        function updateKeys(dtMs, now) {
+          if (mode === "both") {
+            if (G.state === "flying") {
+              var chaseSpeed = 0.24 * dtMs;
+              if (keys.ArrowDown || keys.KeyS) body.chaseTarget = clampChase(body.chaseTarget + chaseSpeed);
+              if (keys.ArrowUp || keys.KeyW) body.chaseTarget = clampChase(body.chaseTarget - chaseSpeed);
+            }
+            return;
+          }
+          if (mode !== "lr") return;
+          var speed = 0.55 * dtMs;
+          var left = armOf(-1), right = armOf(1);
+          if (keys.KeyA) left.tx -= speed;
+          if (keys.KeyD) left.tx += speed;
+          if (keys.KeyW) left.ty -= speed;
+          if (keys.KeyS) left.ty += speed;
+          if (keys.ArrowLeft) right.tx -= speed;
+          if (keys.ArrowRight) right.tx += speed;
+          if (keys.ArrowUp) right.ty -= speed;
+          if (keys.ArrowDown) right.ty += speed;
+          clampArmTarget(left); clampArmTarget(right);
+          if (keys.KeyA || keys.KeyD || keys.KeyW || keys.KeyS) left.keyUntil = now + 120;
+          if (keys.ArrowLeft || keys.ArrowRight || keys.ArrowUp || keys.ArrowDown) right.keyUntil = now + 120;
+          // Swinging the arm up with keys throws once it has risen fast.
+          [left, right].forEach(function (arm) {
+            if (now < arm.keyUntil && centerOf(arm.side).state === "held" &&
+                (G.state === "ready" || G.state === "flying" || G.state === "caught") &&
+                arm.y < homePos(arm.side).y - 42 && arm.vy < -0.18) {
+              launchCenter(arm.side, 0.75, now, 0.25);
+            }
+          });
+        }
+
+        // ---------- update ----------
+        function updateBody(now, dtMs) {
+          var target = 0;
+          if (now < body.extendUntil) target = -0.45;
+          else if (now < body.absorbUntil) target = 0.34;
+          else {
+            // Knees load as the hands drag down before the throw.
+            var load = 0, active = 0;
+            Object.keys(pointers).forEach(function (id) {
+              var t = pointers[id];
+              load = Math.max(load, clamp((t.y - t.minY) / 110, 0, 1));
+              active++;
+            });
+            if (mode === "lr" && (G.state === "ready" || G.state === "caught")) {
+              var rowY = geom().rowY;
+              arms.forEach(function (arm) {
+                load = Math.max(load, clamp((arm.ty - rowY) / 95, 0, 1));
+              });
+            }
+            target = active || mode === "lr" ? load : 0;
+            if (G.state === "flying" && mode === "both") target = 0;
+          }
+          body.target = target;
+          var rate = target < body.crouch ? 0.02 : 0.012; // extend faster than sink
+          body.crouch += (target - body.crouch) * Math.min(1, rate * dtMs);
+          if (Math.abs(target - body.crouch) < 0.003) body.crouch = target;
+          // Chase offset: follows the drag while the boxes are up, then
+          // eases back to the stance height once they are caught or lost.
+          if (mode === "both") {
+            if (G.state !== "flying") body.chaseTarget = 0;
+            body.chaseTarget = clampChase(body.chaseTarget);
+            var chaseRate = G.state === "flying" ? 0.026 : 0.012;
+            body.chase += (body.chaseTarget - body.chase) * Math.min(1, chaseRate * dtMs);
+            if (Math.abs(body.chaseTarget - body.chase) < 0.05) body.chase = body.chaseTarget;
+          }
+        }
+        function updateArms(now, dtMs) {
+          var g = geom();
+          if (mode === "both" && G.state === "flying") {
+            // Arms open outward and go to meet the separating boxes.
+            var cy = catchY();
+            arms.forEach(function (arm) {
+              var c = centerOf(arm.side);
+              if (c.state === "flying") {
+                arm.tx = c.x + arm.side * (g.bw + g.gap + 8);
+                arm.ty = clamp(c.y, cy - g.bh * 0.9, cy + g.bh * 0.9);
+              }
+              clampArmTarget(arm);
+            });
+          }
+          if (G.state === "squeezing") return; // positions driven by squeeze anim
+          var rate = mode === "lr" ? 0.032 : 0.016;
+          arms.forEach(function (arm) {
+            var px = arm.x, py = arm.y;
+            var k = Math.min(1, rate * dtMs);
+            arm.x += (arm.tx - arm.x) * k;
+            arm.y += (arm.ty - arm.y) * k;
+            if (dtMs > 0) { arm.vx = (arm.x - px) / dtMs; arm.vy = (arm.y - py) / dtMs; }
+          });
+        }
+        function updateCenters(now, dtMs) {
+          var g = geom();
+          var grav = gravity();
+          centers.forEach(function (c) {
+            if (c.state === "held") {
+              var p = heldCenterPos(c);
+              c.x = p.x; c.y = p.y;
+            } else if (c.state === "flying" || c.state === "falling") {
+              c.vy += grav * dtMs;
+              c.x += c.vx * dtMs;
+              c.y += c.vy * dtMs;
+              c.angle += c.angVel * dtMs;
+              // Knocking the top of an end box deflects it outward.
+              if (c.state === "flying" && now > c.bounceCoolUntil) {
+                var arm = armOf(c.side);
+                if (Math.abs(c.x - arm.x) < g.bw * 0.92 && arm.y - c.y > g.bh * 0.55 && arm.y - c.y < g.bh * 1.05 && c.vy > 0.05) {
+                  c.y = arm.y - g.bh;
+                  c.vy = -c.vy * 0.26;
+                  c.vx += c.side * 0.012;
+                  c.angVel *= 0.85; // the knock also disturbs the spin
+                  c.bounceCoolUntil = now + 350;
+                  tone(120, 80, 0.1, "sine", 0.05, 0);
+                  burst(c.x, c.y + g.bh / 2, ["rgba(160,170,190,0.8)"], 6, 0.14);
+                }
+              }
+              if (c.state === "falling") {
+                var restY = g.floorY - g.bh * 0.62;
+                if (c.y >= restY && c.vy > 0) {
+                  c.y = restY;
+                  if (Math.abs(c.vy) > 0.26) {
+                    c.vy = -c.vy * 0.34;
+                    c.vx *= 0.55;
+                    c.angVel *= 0.55;
+                    tone(95, 60, 0.12, "sine", 0.06, 0);
+                    burst(c.x, g.floorY, ["rgba(160,170,190,0.8)"], 8, 0.16);
+                  } else {
+                    c.state = "settled";
+                    c.vx = 0; c.vy = 0; c.angVel = 0;
+                  }
+                }
+              }
+            }
+          });
+          if (G.state === "flying") {
+            checkManualCatch(now);
+            if (G.state === "flying") {
+              // Sinking with the boxes buys time, but only down to the
+              // floor: wait too long in a crouch and they land anyway.
+              var missY = Math.max(g.rowY + Math.max(88, H * 0.17),
+                                   catchY() + Math.max(70, H * 0.13));
+              var dropped = flyingCenters().some(function (c) {
+                return (c.y > missY && c.vy > 0) || c.y > g.floorY - g.bh * 0.5;
+              });
+              if (dropped) startMiss("late", now);
+            }
+          }
+        }
+        function easeOutCubic(t) { return 1 - Math.pow(1 - t, 3); }
+        function lerp(a, b, t) { return a + (b - a) * t; }
+        function updateSqueeze(now) {
+          var sq = G.squeeze;
+          if (!sq) return;
+          var t = clamp((now - sq.t0) / sq.dur, 0, 1);
+          arms.forEach(function (arm) {
+            var from = sq.armsFrom[arm.side], meet = sq.armsCatch[arm.side], home = homePos(arm.side);
+            var px = arm.x, py = arm.y;
+            if (t < 0.38) {
+              var k = easeOutCubic(t / 0.38);
+              arm.x = lerp(from.x, meet.x, k);
+              arm.y = lerp(from.y, meet.y, k);
+            } else {
+              var k2 = easeOutCubic((t - 0.38) / 0.62);
+              arm.x = lerp(meet.x, home.x, k2);
+              arm.y = lerp(meet.y, home.y, k2);
+            }
+            arm.tx = arm.x; arm.ty = arm.y;
+            arm.vx = arm.x - px; arm.vy = arm.y - py;
+          });
+          centers.forEach(function (c) {
+            var from = sq.centersFrom[c.side], meet = sq.centersCatch[c.side], row = rowPos(c.side);
+            if (t < 0.38) {
+              var k = easeOutCubic(t / 0.38);
+              c.x = lerp(from.x, meet.x, k);
+              c.y = lerp(from.y, meet.y, k);
+            } else {
+              var k2 = easeOutCubic((t - 0.38) / 0.62);
+              c.x = lerp(meet.x, row.x, k2);
+              c.y = lerp(meet.y, row.y, k2) - Math.sin(k2 * Math.PI) * 6;
+            }
+            c.angle = lerp(sq.angleFrom[c.side], sq.angleTo[c.side], easeOutCubic(t));
+          });
+          if (t >= 1) {
+            G.state = "caught";
+            G.stateT = now;
+            G.squeeze = null;
+            centers.forEach(function (c) { c.state = "held"; c.vx = 0; c.vy = 0; c.angVel = 0; c.variant = 0; });
+            arms.forEach(function (arm) {
+              var h = homePos(arm.side);
+              arm.x = arm.tx = h.x; arm.y = arm.ty = h.y;
+            });
+            // Rebase any fingers still down so arms don't jump.
+            rebasePointers();
+          }
+        }
+        function updateMissed(now) {
+          var g = geom();
+          if (mode === "both") {
+            arms.forEach(function (arm) { var h = homePos(arm.side); arm.tx = h.x; arm.ty = h.y; });
+          }
+          if (G.missPhase === "fall") {
+            var anyFalling = centers.some(function (c) { return c.state === "falling"; });
+            if (!anyFalling || now - G.stateT > 1900) {
+              G.missPhase = "recover";
+              G.landedAt = now;
+              centers.forEach(function (c) {
+                if (c.state === "settled" || c.state === "falling") {
+                  c.state = "recover";
+                  c.fromX = c.x; c.fromY = c.y; c.fromAngle = c.angle;
+                }
+              });
+              arms.forEach(function (arm) { var h = homePos(arm.side); arm.tx = h.x; arm.ty = h.y; });
+            }
+          } else if (G.missPhase === "recover") {
+            var rp = clamp((now - G.landedAt - 200) / 340, 0, 1);
+            var ease = easeOutCubic(rp);
+            centers.forEach(function (c) {
+              if (c.state !== "recover") return;
+              var row = rowPos(c.side);
+              var targetAngle = Math.round(c.fromAngle / Math.PI) * Math.PI;
+              c.x = lerp(c.fromX, row.x, ease);
+              c.y = lerp(c.fromY, row.y, ease) - Math.sin(ease * Math.PI) * 26;
+              c.angle = lerp(c.fromAngle, targetAngle, ease);
+            });
+            if (now - G.landedAt > 620) {
+              centers.forEach(function (c) { c.state = "held"; c.angle = 0; c.variant = 0; });
+              arms.forEach(function (arm) { var h = homePos(arm.side); arm.x = arm.tx = h.x; arm.y = arm.ty = h.y; });
+              G.state = "ready";
+              rebasePointers();
+              setPrompt(readyPrompt());
+            }
+          }
+        }
+        function update(now, dtMs) {
+          updateKeys(dtMs, now);
+          updateBody(now, dtMs);
+          G.squash = Math.max(0, G.squash - dtMs / 240);
+          if (G.state === "squeezing") updateSqueeze(now);
+          else {
+            updateArms(now, dtMs);
+            checkSoloThrow(now);
+            updateCenters(now, dtMs);
+            checkHoldDrop(now);
+          }
+          if (G.state === "flying") updateTurnChip();
+          if (G.state === "caught" && now - G.stateT > 460) {
+            G.state = "ready";
+            setPrompt(readyPrompt());
+          }
+          if (G.state === "missed") updateMissed(now);
+          updateHint();
+          for (var i = particles.length - 1; i >= 0; i--) {
+            var p = particles[i];
+            p.life += dtMs;
+            p.vy += 0.0009 * dtMs;
+            p.x += p.vx * dtMs; p.y += p.vy * dtMs;
+            if (p.life > p.ttl) particles.splice(i, 1);
+          }
+          for (var j = floaters.length - 1; j >= 0; j--) {
+            floaters[j].life += dtMs;
+            floaters[j].y -= dtMs * 0.045;
+            if (floaters[j].life > floaters[j].ttl) floaters.splice(j, 1);
+          }
+        }
+
+        // ---------- drawing ----------
+        function roundRect(x, y, w, h, r) {
+          r = Math.min(r, w / 2, h / 2);
+          ctx.beginPath();
+          ctx.moveTo(x + r, y);
+          ctx.arcTo(x + w, y, x + w, y + h, r);
+          ctx.arcTo(x + w, y + h, x, y + h, r);
+          ctx.arcTo(x, y + h, x, y, r);
+          ctx.arcTo(x, y, x + w, y, r);
+          ctx.closePath();
+        }
+        // Variant 2 tumbles around a tilted axis: in projection the box
+        // foreshortens and shears as it turns, then squares up again each
+        // half turn. Amount 0 = plain planar spin.
+        function applyWarp(angle, amount) {
+          if (!amount) return;
+          var s = Math.sin(angle), as = Math.abs(s);
+          ctx.transform(
+            1 - 0.18 * amount * as, 0.42 * amount * s,
+            0.26 * amount * s, 1 - 0.44 * amount * as, 0, 0);
+        }
+        function drawBox(x, y, bw, bh, angle, alpha, warp) {
+          ctx.save();
+          ctx.translate(x, y);
+          ctx.rotate(angle);
+          applyWarp(angle, warp || 0);
+          ctx.globalAlpha = alpha;
+          var d = Math.max(4, bw * 0.055);
+          ctx.fillStyle = "#cfd6e2";
+          ctx.beginPath();
+          ctx.moveTo(-bw / 2, -bh / 2); ctx.lineTo(-bw / 2 + d, -bh / 2 - d);
+          ctx.lineTo(bw / 2 + d, -bh / 2 - d); ctx.lineTo(bw / 2, -bh / 2);
+          ctx.closePath(); ctx.fill();
+          ctx.fillStyle = "#aeb8ca";
+          ctx.beginPath();
+          ctx.moveTo(bw / 2, -bh / 2); ctx.lineTo(bw / 2 + d, -bh / 2 - d);
+          ctx.lineTo(bw / 2 + d, bh / 2 - d); ctx.lineTo(bw / 2, bh / 2);
+          ctx.closePath(); ctx.fill();
+          var bodyGrad = ctx.createLinearGradient(0, -bh / 2, 0, bh / 2);
+          bodyGrad.addColorStop(0, "#ffffff");
+          bodyGrad.addColorStop(1, "#e3e7ef");
+          ctx.fillStyle = bodyGrad;
+          roundRect(-bw / 2, -bh / 2, bw, bh, bw * 0.06);
+          ctx.fill();
+          ctx.strokeStyle = "rgba(25,34,52,0.28)";
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+          var inset = bw * 0.085;
+          var faceGrad = ctx.createLinearGradient(0, -bh / 2, 0, bh / 2);
+          faceGrad.addColorStop(0, "#e8503f");
+          faceGrad.addColorStop(1, "#c22e24");
+          ctx.fillStyle = faceGrad;
+          roundRect(-bw / 2 + inset, -bh / 2 + inset, bw - inset * 2, bh - inset * 2, bw * 0.04);
+          ctx.fill();
+          ctx.save();
+          roundRect(-bw / 2 + inset, -bh / 2 + inset, bw - inset * 2, bh - inset * 2, bw * 0.04);
+          ctx.clip();
+          ctx.fillStyle = "rgba(255,255,255,0.16)";
+          ctx.beginPath();
+          ctx.moveTo(-bw * 0.42, bh / 2);
+          ctx.lineTo(-bw * 0.08, -bh / 2);
+          ctx.lineTo(bw * 0.16, -bh / 2);
+          ctx.lineTo(-bw * 0.18, bh / 2);
+          ctx.closePath(); ctx.fill();
+          ctx.restore();
+          ctx.restore();
+        }
+        function shoulderPos(side) {
+          var g = geom();
+          return { x: g.cx + side * g.bw * 0.78, y: H * 0.465 + bodyDrop() * 0.9 };
+        }
+        function drawBody(pal) {
+          var g = geom();
+          var drop = bodyDrop();
+          var lim = chaseLimits();
+          var squat = clamp(chaseY() / lim.down, 0, 1);
+          var stretch = clamp(-chaseY() / lim.up, 0, 1);
+          var crouch = clamp(Math.max(0, body.crouch) + squat * 0.9, 0, 1.2);
+          var extend = clamp(Math.max(0, -body.crouch) + stretch * 0.85, 0, 1);
+          var hipY = H * 0.685 + drop * 0.92;
+          var shoulderY = H * 0.465 + drop * 0.9;
+          var headR = g.bw * 0.34;
+          var headY = shoulderY - headR * 1.55;
+          ctx.save();
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          // Legs with visible knees: they bend outward as the body sinks
+          // and straighten (rising onto the toes) on extension.
+          [-1, 1].forEach(function (side) {
+            var hipX = g.cx + side * g.bw * 0.42;
+            var kneeX = g.cx + side * g.bw * (0.52 + crouch * 0.45);
+            var kneeY = Math.min(g.floorY - 14,
+              H * 0.785 + crouch * H * 0.026 - extend * H * 0.012);
+            var ankleX = g.cx + side * g.bw * 0.5;
+            var ankleY = g.floorY - 8 - extend * 12;
+            ctx.strokeStyle = pal.pants;
+            ctx.lineWidth = g.bw * 0.30;
+            ctx.beginPath();
+            ctx.moveTo(hipX, hipY);
+            ctx.lineTo(kneeX, kneeY);
+            ctx.lineTo(ankleX, ankleY);
+            ctx.stroke();
+            ctx.fillStyle = pal.pants;
+            ctx.beginPath();
+            ctx.arc(kneeX, kneeY, g.bw * 0.17, 0, Math.PI * 2);
+            ctx.fill();
+            // shoe
+            ctx.fillStyle = pal.shoe;
+            ctx.strokeStyle = pal.gloveLine;
+            ctx.lineWidth = 1.4;
+            ctx.beginPath();
+            ctx.ellipse(ankleX + side * g.bw * 0.08, g.floorY - 5 - extend * 12, g.bw * 0.24, 7, side * extend * 0.5, 0, Math.PI * 2);
+            ctx.fill(); ctx.stroke();
+          });
+          // Torso
+          ctx.fillStyle = pal.shirt;
+          ctx.beginPath();
+          ctx.moveTo(g.cx - g.bw * 0.82, shoulderY);
+          ctx.lineTo(g.cx + g.bw * 0.82, shoulderY);
+          ctx.lineTo(g.cx + g.bw * 0.58, hipY + g.bw * 0.18);
+          ctx.lineTo(g.cx - g.bw * 0.58, hipY + g.bw * 0.18);
+          ctx.closePath();
+          ctx.fill();
+          // Head
+          ctx.fillStyle = pal.skin;
+          ctx.beginPath();
+          ctx.arc(g.cx, headY, headR, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = pal.hair;
+          ctx.beginPath();
+          ctx.arc(g.cx, headY - headR * 0.18, headR, Math.PI * 1.02, Math.PI * 1.98);
+          ctx.quadraticCurveTo(g.cx, headY - headR * 0.55, g.cx - headR, headY - headR * 0.18);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
+        // End boxes are gripped from above: the palm sits on the top
+        // face and the fingers wrap over the top edge, fingertips
+        // curling a little way down the front. The wrist therefore
+        // lands above the box, and the whole hand rotates with the
+        // box's tilt so the grip stays attached in every pose (stance,
+        // throw, catch, crouch, either mode).
+        function endBoxTilt(arm) {
+          var g = geom();
+          return arm.side * clamp((arm.y - g.rowY) / 420, -0.22, 0.22) +
+            clamp(arm.vx * 0.05, -0.12, 0.12);
+        }
+        function handPos(arm) {
+          var g = geom();
+          var tilt = endBoxTilt(arm);
+          var lx = arm.side * g.bw * 0.16, ly = -g.bh * 0.70;
+          return {
+            x: arm.x + lx * Math.cos(tilt) - ly * Math.sin(tilt),
+            y: arm.y + lx * Math.sin(tilt) + ly * Math.cos(tilt)
+          };
+        }
+        function drawArm(arm, pal) {
+          var g = geom();
+          var sh = shoulderPos(arm.side);
+          var hand = handPos(arm);
+          // Elbow out and below the wrist, so the forearm rises inward
+          // and the hand comes down onto the top of the box.
+          var elbowX = clamp(hand.x + arm.side * g.bw * 0.34, g.bw * 0.16, W - g.bw * 0.16);
+          var elbowY = Math.min(hand.y + g.bh * 0.62, g.floorY - g.bh * 0.15);
+          ctx.save();
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          ctx.strokeStyle = pal.sleeve;
+          ctx.lineWidth = g.bw * 0.27;
+          ctx.beginPath();
+          ctx.moveTo(sh.x, sh.y);
+          ctx.lineTo(elbowX, elbowY);
+          ctx.lineTo(hand.x, hand.y);
+          ctx.stroke();
+          // cuff near the wrist, above the box
+          var cuffX = hand.x + (elbowX - hand.x) * 0.24;
+          var cuffY = hand.y + (elbowY - hand.y) * 0.24;
+          ctx.strokeStyle = pal.cuff;
+          ctx.lineWidth = g.bw * 0.29;
+          ctx.beginPath();
+          ctx.moveTo(cuffX, cuffY);
+          ctx.lineTo(hand.x, hand.y);
+          ctx.stroke();
+          ctx.restore();
+        }
+        function drawGlove(arm, pal) {
+          var g = geom();
+          ctx.save();
+          ctx.translate(arm.x, arm.y);
+          ctx.rotate(endBoxTilt(arm));
+          // Draw the hand ~30% smaller, scaled around the box's top
+          // edge so the palm stays on the top face and the fingers
+          // still curl over it onto the front.
+          ctx.translate(0, -g.bh * 0.5);
+          ctx.scale(0.7, 0.7);
+          ctx.translate(0, g.bh * 0.5);
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          // Soft shadow the gripping hand casts on the front face.
+          ctx.save();
+          ctx.fillStyle = "rgba(30,20,20,0.08)";
+          ctx.beginPath();
+          ctx.ellipse(0, -g.bh * 0.28, g.bw * 0.34, g.bh * 0.24, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+          // Deformed chibi hand, same size and grip as before but drawn
+          // as one plump blob to match the character's simple rounded
+          // shapes: a round palm resting on the top face, three short
+          // stubby fingers scalloped over the top edge onto the front,
+          // and a small thumb nub on the inner side. The parts are
+          // painted twice — first with a double-width outline, then
+          // fill-only — so the inner half of every outline is covered
+          // and only the outer silhouette line remains, with no
+          // knuckle or palm creases inside.
+          var fingerX = [-0.20, 0, 0.20];
+          var fingerTip = [-0.16, -0.10, -0.16]; // middle finger a touch longer
+          function paintHand(withOutline) {
+            ctx.fillStyle = pal.glove;
+            for (var i = 0; i < 3; i++) {
+              var fw = g.bw * 0.175;
+              var top = -g.bh * 0.70;
+              ctx.save();
+              ctx.translate(fingerX[i] * g.bw, top);
+              ctx.rotate(fingerX[i] * 0.25); // slight outward fan
+              roundRect(-fw / 2, 0, fw, fingerTip[i] * g.bh - top, fw / 2);
+              ctx.fill();
+              if (withOutline) ctx.stroke();
+              ctx.restore();
+            }
+            // Thumb nub on the inner side, tip pointing down and inward.
+            ctx.beginPath();
+            ctx.ellipse(-arm.side * g.bw * 0.33, -g.bh * 0.34,
+              g.bw * 0.085, g.bh * 0.15, arm.side * 0.5, 0, Math.PI * 2);
+            ctx.fill();
+            if (withOutline) ctx.stroke();
+            // Round palm on the top face, covering the finger roots
+            // and the wrist.
+            ctx.beginPath();
+            ctx.ellipse(arm.side * g.bw * 0.03, -g.bh * 0.66,
+              g.bw * 0.335, g.bh * 0.29, arm.side * 0.06, 0, Math.PI * 2);
+            ctx.fill();
+            if (withOutline) ctx.stroke();
+          }
+          ctx.strokeStyle = pal.gloveLine;
+          ctx.lineWidth = 4.6; // inner half covered below; ~1.6 visible after the 0.7 scale
+          paintHand(true);
+          paintHand(false);
+          // Two short, soft creases between the fingers — just enough
+          // to read as separate fingertips over the edge.
+          ctx.lineWidth = 1.7;
+          [-0.10, 0.10].forEach(function (cx) {
+            ctx.beginPath();
+            ctx.moveTo(cx * g.bw, -g.bh * 0.35);
+            ctx.quadraticCurveTo(cx * g.bw * 1.05, -g.bh * 0.29, cx * g.bw, -g.bh * 0.24);
+            ctx.stroke();
+          });
+          ctx.restore();
+        }
+        // Where a flying box will cross the catch line: it keeps drifting
+        // outward, so the target sits outside the row, not in the middle.
+        function predictedCatchX(c) {
+          var grav = gravity();
+          var dy = catchY() - c.y;
+          var disc = c.vy * c.vy + 2 * grav * dy;
+          if (disc < 0) return c.x;
+          var t = (-c.vy + Math.sqrt(disc)) / grav;
+          if (t < 0) t = 0;
+          return c.x + c.vx * t;
+        }
+        // Both-mode drag tutorial: for the first three both-mode
+        // throws, while the boxes are in the air, a faint glove finger
+        // drifts up and down in front of the body along a dashed track
+        // with chevrons, labelled 上下ドラッグ — the body itself is
+        // what the drag moves, so the finger rides over it. It hides
+        // the moment a real drag starts (the player has got it) and
+        // never appears again after the third throw resolves.
+        function drawDragHint(now, pal) {
+          if (mode !== "both" || G.state !== "flying" || G.dragHintDone >= 3) return;
+          var dragging = Object.keys(pointers).some(function (id) { return pointers[id].chaseActive; });
+          if (dragging) return;
+          var flying = flyingCenters();
+          if (!flying.length) return;
+          var elapsed = now - flying[0].launchedAt;
+          var fade = clamp(elapsed / 220, 0, 1);
+          if (fade <= 0) return;
+          var g = geom();
+          var s = clamp(H / 560, 0.7, 1.05);
+          var amp = reduced ? 0 : Math.min(30, H * 0.055);
+          // Starts level, sinks first (the chase crouch), then rises.
+          var offset = reduced ? 0 : Math.sin(elapsed / 1400 * Math.PI * 2) * amp;
+          var baseX = g.cx;
+          var baseY = Math.min(H * 0.70, H - 148);
+          var fingerY = baseY + offset;
+          ctx.save();
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          // Dashed track with chevrons at both ends.
+          var trackTop = baseY - amp - 42 * s;
+          var trackBot = baseY + amp + 38 * s;
+          ctx.globalAlpha = 0.55 * fade;
+          ctx.strokeStyle = pal.accent;
+          ctx.lineWidth = 2.5;
+          ctx.setLineDash([5, 6]);
+          ctx.beginPath();
+          ctx.moveTo(baseX, trackTop + 8 * s);
+          ctx.lineTo(baseX, trackBot - 8 * s);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.lineWidth = 3;
+          [[trackTop, -1], [trackBot, 1]].forEach(function (end) {
+            ctx.beginPath();
+            ctx.moveTo(baseX - 9 * s, end[0] - end[1] * 5 * s);
+            ctx.lineTo(baseX, end[0] + end[1] * 5 * s);
+            ctx.lineTo(baseX + 9 * s, end[0] - end[1] * 5 * s);
+            ctx.stroke();
+          });
+          // Soft halo so the faint finger reads against the body.
+          ctx.globalAlpha = 0.12 * fade;
+          ctx.fillStyle = "#ffffff";
+          ctx.beginPath();
+          ctx.arc(baseX, fingerY, 36 * s, 0, Math.PI * 2);
+          ctx.fill();
+          // The finger: same chibi glove language as the hands on the
+          // end boxes — one index finger up, the rest curled into a
+          // plump palm, painted outline-first so only the silhouette
+          // line survives.
+          ctx.globalAlpha = 0.5 * fade;
+          ctx.save();
+          ctx.translate(baseX, fingerY);
+          ctx.rotate(-0.07);
+          ctx.scale(s, s);
+          function paintFinger(withOutline) {
+            ctx.fillStyle = pal.glove;
+            // Index finger.
+            roundRect(-17, -34, 17, 38, 8.5);
+            ctx.fill();
+            if (withOutline) ctx.stroke();
+            // Curled fingers as bumps along the palm's top edge.
+            [[7, -3, 8.5], [16, 1, 8], [23, 7, 7]].forEach(function (b) {
+              ctx.beginPath();
+              ctx.arc(b[0], b[1], b[2], 0, Math.PI * 2);
+              ctx.fill();
+              if (withOutline) ctx.stroke();
+            });
+            // Thumb nub on the left.
+            ctx.beginPath();
+            ctx.ellipse(-18, 12, 7, 12, -0.55, 0, Math.PI * 2);
+            ctx.fill();
+            if (withOutline) ctx.stroke();
+            // Palm.
+            ctx.beginPath();
+            ctx.ellipse(3, 15, 20, 17, 0, 0, Math.PI * 2);
+            ctx.fill();
+            if (withOutline) ctx.stroke();
+          }
+          ctx.strokeStyle = pal.gloveLine;
+          ctx.lineWidth = 4.4;
+          paintFinger(true);
+          paintFinger(false);
+          ctx.restore();
+          // Label riding beside the finger.
+          var labelW = 92, labelH = 25;
+          var labelX = Math.min(baseX + 36 * s + labelW / 2, W - labelW / 2 - 6);
+          ctx.globalAlpha = 0.92 * fade;
+          ctx.fillStyle = pal.chipBg;
+          ctx.strokeStyle = pal.guide;
+          ctx.lineWidth = 1;
+          roundRect(labelX - labelW / 2, fingerY - labelH / 2, labelW, labelH, labelH / 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = pal.chipInk;
+          ctx.font = "700 12.5px 'Hiragino Maru Gothic ProN', 'Hiragino Sans', sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText("上下ドラッグ", labelX, fingerY + 0.5);
+          ctx.restore();
+        }
+        function draw(now) {
+          var pal = palette();
+          var g = geom();
+          var bg = ctx.createLinearGradient(0, 0, 0, H);
+          bg.addColorStop(0, pal.bgTop); bg.addColorStop(1, pal.bgBot);
+          ctx.fillStyle = bg;
+          ctx.fillRect(0, 0, W, H);
+          ctx.fillStyle = pal.curtain;
+          var cw = Math.min(46, W * 0.09);
+          for (var i = 0; i < 3; i++) {
+            ctx.fillRect(i * cw * 0.62, 0, cw * 0.42, H);
+            ctx.fillRect(W - cw * 0.42 - i * cw * 0.62, 0, cw * 0.42, H);
+          }
+          var spot = ctx.createRadialGradient(g.cx, g.rowY - H * 0.16, 10, g.cx, g.rowY - H * 0.16, Math.max(W, H) * 0.55);
+          spot.addColorStop(0, pal.spot); spot.addColorStop(1, "rgba(0,0,0,0)");
+          ctx.fillStyle = spot;
+          ctx.fillRect(0, 0, W, H);
+          ctx.fillStyle = pal.floor;
+          ctx.fillRect(0, g.floorY, W, H - g.floorY);
+          ctx.strokeStyle = pal.floorLine;
+          ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.moveTo(0, g.floorY); ctx.lineTo(W, g.floorY); ctx.stroke();
+
+          drawBody(pal);
+
+          // Catch guides at the outward crossing points.
+          if (G.state === "flying") {
+            var cy = catchY();
+            flyingCenters().forEach(function (c) {
+              var px = predictedCatchX(c);
+              var inZone = Math.abs(c.y - cy) < g.bh * 1.6 && c.vy > 0;
+              var perfectZone = Math.abs(c.y - cy) < g.bh * 0.85 && c.vy > 0;
+              var err = angleErrorDeg(c);
+              ctx.save();
+              ctx.globalAlpha = c.vy > -0.15 ? 0.95 : 0.45;
+              // Near the catch line the guide also reports orientation:
+              // green only when position and spin both line up, red when
+              // pinching now would slip.
+              ctx.strokeStyle = perfectZone && err <= 18 ? "#22c55e" :
+                inZone && err > 40 ? "#e2483a" :
+                inZone ? "#f5b301" : pal.guide;
+              ctx.lineWidth = inZone ? 3.5 : 2;
+              ctx.setLineDash([8, 7]);
+              roundRect(px - g.bw / 2, cy - g.bh / 2, g.bw, g.bh, 8);
+              ctx.stroke();
+              ctx.restore();
+            });
+          }
+
+          // Floor shadows under the center boxes.
+          centers.forEach(function (c) {
+            var heightRatio = clamp((g.rowY - c.y) / (H * 0.45), 0, 1);
+            ctx.save();
+            ctx.fillStyle = pal.shadow;
+            ctx.globalAlpha = 0.5 - heightRatio * 0.3;
+            ctx.beginPath();
+            ctx.ellipse(c.x, g.floorY + 12, g.bw * (0.52 - heightRatio * 0.16), 8 - heightRatio * 3, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          });
+
+          // Arms behind the end boxes; the gripping hands (palm on the
+          // top face, fingers over the top edge) in front.
+          arms.forEach(function (arm) { drawArm(arm, pal); });
+          arms.forEach(function (arm) {
+            drawBox(arm.x, arm.y, g.bw, g.bh, endBoxTilt(arm), 1);
+          });
+          arms.forEach(function (arm) { drawGlove(arm, pal); });
+
+          // Orientation cue: a flying box glows as its short edge comes
+          // into pinchable alignment — faint within Good range (40°),
+          // strong green within Perfect range (18°).
+          if (G.state === "flying") {
+            centers.forEach(function (c) {
+              if (c.state !== "flying" || now - c.launchedAt < 150) return;
+              var err = angleErrorDeg(c);
+              if (err > 40) return;
+              var perfect = err <= 18;
+              var pulse = reduced ? 1 : 0.85 + 0.15 * Math.sin(now / 90);
+              ctx.save();
+              ctx.translate(c.x, c.y);
+              ctx.rotate(c.angle);
+              applyWarp(c.angle, c.variant === 2 ? 1 : 0);
+              ctx.globalAlpha = (perfect ? 0.95 : 0.5) * pulse;
+              ctx.strokeStyle = perfect ? "#22c55e" : "#f5b301";
+              ctx.lineWidth = perfect ? 4.5 : 3;
+              ctx.shadowColor = perfect ? "rgba(34,197,94,0.9)" : "rgba(245,179,1,0.8)";
+              ctx.shadowBlur = perfect ? 22 : 10;
+              roundRect(-g.bw / 2 - 5, -g.bh / 2 - 5, g.bw + 10, g.bh + 10, 10);
+              ctx.stroke();
+              if (perfect) {
+                ctx.shadowBlur = 0;
+                ctx.globalAlpha = 0.14 * pulse;
+                ctx.fillStyle = "#22c55e";
+                roundRect(-g.bw / 2 - 5, -g.bh / 2 - 5, g.bw + 10, g.bh + 10, 10);
+                ctx.fill();
+              }
+              ctx.restore();
+            });
+          }
+
+          // Center boxes (held / flying / falling), with a catch squash.
+          var squashY = 1 - G.squash * 0.08;
+          centers.forEach(function (c) {
+            ctx.save();
+            ctx.translate(c.x, c.y);
+            ctx.scale(1, squashY);
+            ctx.translate(-c.x, -c.y);
+            var warp = c.variant === 2 && c.state !== "held"
+              ? (c.state === "settled" ? 0.45 : 1) : 0;
+            drawBox(c.x, c.y, g.bw, g.bh, c.angle, 1, warp);
+            ctx.restore();
+          });
+
+          for (var pi = 0; pi < particles.length; pi++) {
+            var pt = particles[pi];
+            ctx.save();
+            ctx.globalAlpha = Math.max(0, 1 - pt.life / pt.ttl);
+            ctx.fillStyle = pt.color;
+            ctx.beginPath();
+            ctx.arc(pt.x, pt.y, pt.size, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
+          for (var fi = 0; fi < floaters.length; fi++) {
+            var f = floaters[fi];
+            ctx.save();
+            ctx.globalAlpha = Math.max(0, 1 - f.life / f.ttl);
+            ctx.fillStyle = f.color;
+            ctx.font = "900 26px 'Hiragino Maru Gothic ProN', 'Hiragino Sans', sans-serif";
+            ctx.textAlign = "center";
+            ctx.fillText(f.text, f.x, f.y);
+            ctx.restore();
+          }
+          drawDragHint(now, pal);
+        }
+
+        var lastNow = performance.now();
+        function frame(now) {
+          var dtMs = Math.min(50, now - lastNow);
+          lastNow = now;
+          update(now, dtMs);
+          draw(now);
+          requestAnimationFrame(frame);
+        }
+
+        setMode("lr");
+        resize();
+        resetCycle();
+        updateHud(false);
+        requestAnimationFrame(frame);
+      })();
+    </script>
+  </body>
+</html>
