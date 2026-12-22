@@ -142,6 +142,22 @@
         white-space: nowrap;
       }
       .turn-chip.on { opacity: 1; }
+      /* Hazard chip (wind gust warning / a prop reaching the feet)
+         while stalling: sits under the turn chip so both can show at
+         once. A prop rolling in is announced instead by the apology
+         shout drawn on the canvas from the side it comes from. */
+      .sr-only {
+        position: absolute; width: 1px; height: 1px; margin: -1px;
+        overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+      }
+      .hazard-chip {
+        top: 52px; left: 50%; transform: translateX(-50%) translateY(-4px);
+        background: var(--accent); color: #fff; border-radius: 999px;
+        padding: 5px 16px; font-size: 14px; font-weight: 800; letter-spacing: 0.06em;
+        opacity: 0; transition: opacity 0.18s, transform 0.18s;
+        white-space: nowrap; box-shadow: 0 3px 10px rgba(0,0,0,0.25);
+      }
+      .hazard-chip.on { opacity: 1; transform: translateX(-50%) translateY(0); }
       .prompt {
         bottom: 14px; left: 50%; transform: translateX(-50%);
         background: var(--pill); border: 1px solid var(--line); border-radius: 999px;
@@ -213,6 +229,8 @@
       <div class="stage" id="stage" role="application" aria-label="シガーボックスのセンタースピン。画面左半分のドラッグで左腕、右半分のドラッグで右腕を動かします。">
         <canvas id="cv"></canvas>
         <div class="overlay turn-chip" id="turnChip"></div>
+        <div class="overlay hazard-chip" id="hazardChip" aria-live="polite"></div>
+        <div class="sr-only" id="apologyLive" aria-live="polite"></div>
         <div class="overlay judgment" id="judgment" aria-live="polite"></div>
         <div class="overlay hint-pill" id="hintPill"></div>
         <div class="overlay prompt" id="prompt">沈んで、両腕を振り上げる</div>
@@ -233,6 +251,8 @@
         var promptEl = document.getElementById("prompt");
         var hintEl = document.getElementById("hintPill");
         var turnChip = document.getElementById("turnChip");
+        var hazardChip = document.getElementById("hazardChip");
+        var apologyLive = document.getElementById("apologyLive");
         var soundBtn = document.getElementById("soundBtn");
         var modeBothBtn = document.getElementById("modeBoth");
         var modeLrBtn = document.getElementById("modeLr");
@@ -331,7 +351,8 @@
         // met lower and later, letting the spin advance into alignment;
         // dragging up stretches to meet them earlier. Positive = sunk.
         var body = { crouch: 0, target: 0, extendUntil: 0, absorbUntil: 0,
-                     chase: 0, chaseTarget: 0, chaseBase: 0 };
+                     chase: 0, chaseTarget: 0, chaseBase: 0,
+                     stumbleDir: 0, stumbleUntil: 0, stumblePower: 1, stumbleDur: 900 };
         function kneeDrop() { return body.crouch * Math.min(30, H * 0.05); }
         function chaseY() { return mode === "both" ? body.chase : 0; }
         function bodyDrop() { return kneeDrop() + chaseY(); }
@@ -358,7 +379,19 @@
           return {
             side: side, x: 0, y: 0, vx: 0, vy: 0, angle: 0, angVel: 0, variant: 0,
             state: "held", // held | flying | falling | settled | recover
-            fromX: 0, fromY: 0, fromAngle: 0, bounceCoolUntil: 0, launchedAt: 0
+            fromX: 0, fromY: 0, fromAngle: 0, bounceCoolUntil: 0, launchedAt: 0,
+            // Stall (LR mode): balance is set while the box rests balanced
+            // on a hand. A box that simply stays floating in the middle
+            // (resting on a hand or end box without settling into balance,
+            // wedged between the end boxes, bounced along, ...) for 3
+            // seconds is judged a stall too: floatStall then locks in for
+            // the rest of the flight. stallTime/stallTicks are the shared
+            // stall clock and its 10-second scoring ticks, whichever way
+            // the stall was judged; airTime is how long this flight has
+            // lasted so far.
+            balance: null, floatStall: false, airTime: 0,
+            stallTime: 0, stallTicks: 0,
+            balanceCoolUntil: 0, lastContactAt: 0
           };
         }
         var arms = [makeArm(-1), makeArm(1)];
@@ -489,7 +522,11 @@
                 mode === "lr" ? "左右の指で腕を動かして、同時に上に振り上げる" :
                 "上にスワイプで投げる";
             } else if (G.state === "flying") {
-              if (mode === "lr" && centers.some(function (c) { return c.state === "held"; })) {
+              if (centers.some(function (c) { return c.balance; })) {
+                text = "手を箱の真下へ動かして傾きを直す";
+              } else if (centers.some(function (c) { return c.floatStall; })) {
+                text = "ストール判定！ 風と足元に注意";
+              } else if (mode === "lr" && centers.some(function (c) { return c.state === "held"; })) {
                 text = "もう片方もすぐ振り上げる";
               } else {
                 text = mode === "lr" ? "腕を開いて迎えに行き、内側へ閉じて挟む" :
@@ -531,6 +568,18 @@
           }
         }
         function updateTurnChip() {
+          // While stalling, the chip becomes the stall clock: how long
+          // it has been held and how long until the next 10-second tick.
+          var stalling = centers.filter(function (c) { return c.balance || c.floatStall; });
+          if (stalling.length && G.state === "flying") {
+            var longest = Math.max.apply(null, stalling.map(function (c) { return c.stallTime; }));
+            var nextIn = Math.max(0, (Math.floor(longest / 10000) + 1) * 10000 - longest);
+            var stallText = "ストール " + (longest / 1000).toFixed(1) + "秒" +
+              " ・ 次の加算まで " + (nextIn / 1000).toFixed(1) + "秒";
+            if (turnChip.textContent !== stallText) turnChip.textContent = stallText;
+            turnChip.classList.add("on");
+            return;
+          }
           var parts = [];
           centers.forEach(function (c) {
             if (c.state !== "flying") return;
@@ -654,6 +703,9 @@
           var dir = G.variant === 1 ? -side : side;
           c.angVel = dir * turns * Math.PI * 2 / catchTime;
           c.launchedAt = now;
+          c.balance = null; c.floatStall = false; c.airTime = 0;
+          c.stallTime = 0; c.stallTicks = 0;
+          c.balanceCoolUntil = 0; c.lastContactAt = 0;
           c.state = "flying";
           G.throwActive = true;
           if (mode === "lr") {
@@ -694,16 +746,26 @@
             return false;
           }
           G.soloThrowAt = 0;
-          var worstErr = 0, avgTurns = 0;
+          var worstErr = 0, avgTurns = 0, turnsBySide = {};
           flying.forEach(function (c) {
             // A tap is judged by where the boxes were when the finger
             // landed, not when it lifted, so tap timing feels unchanged
             // even though the tap/drag decision happens on release.
             var angle = snap && snap.centers[c.side] ? snap.centers[c.side].angle : c.angle;
             worstErr = Math.max(worstErr, angleErrorDeg({ angle: angle, variant: c.variant }));
-            avgTurns += Math.abs(angle) / (Math.PI * 2);
+            turnsBySide[c.side] = Math.abs(angle) / (Math.PI * 2);
+            avgTurns += turnsBySide[c.side];
           });
           avgTurns /= flying.length;
+          // LR mode: landing the pinch with the two centers having spun
+          // different amounts is its own trick, so the gap between the
+          // two turn counts pays a bonus on top of the average-spin
+          // bonus (150 per full turn of difference, capped so a wild
+          // mismatch cannot dwarf the catch itself).
+          var diffTurns = mode === "lr" && flying.length >= 2
+            ? Math.abs(turnsBySide[-1] - turnsBySide[1]) : 0;
+          var diffBonus = diffTurns >= 0.15
+            ? Math.min(300, Math.round(diffTurns * 150)) : 0;
           if (worstErr > 40) { startMiss("slip", now); return false; }
           resolveHintThrow();
           var angleKind = worstErr <= 18 ? "perfect" : "good";
@@ -715,9 +777,10 @@
           var bonusScale = flying.some(function (c) { return c.variant === 2; }) ? 3 : 1;
           var turnBonus = Math.round(avgTurns * 120 * bonusScale);
           var base = kind === "perfect" ? 300 : 100;
-          var pts = base + (G.combo - 1) * 10 + turnBonus;
+          var pts = base + (G.combo - 1) * 10 + turnBonus + diffBonus;
           G.score += pts;
           G.counts[kind] += 1;
+          centers.forEach(function (c) { c.balance = null; c.floatStall = false; });
           G.state = "squeezing";
           G.stateT = now;
           G.squash = 1;
@@ -748,7 +811,10 @@
             centersFrom: centersFrom, centersCatch: centersCatch,
             angleFrom: angleFrom, angleTo: angleTo
           };
-          var sub = formatTurns(avgTurns) + " ・ 回転ボーナス +" + turnBonus;
+          var sub = diffBonus > 0
+            ? "左" + turnsBySide[-1].toFixed(1) + "・右" + turnsBySide[1].toFixed(1) +
+              "回転 ・ 回転ボーナス +" + turnBonus + " ・ 左右差ボーナス +" + diffBonus
+            : formatTurns(avgTurns) + " ・ 回転ボーナス +" + turnBonus;
           if (kind === "perfect") sub += " ・ ぴったり！";
           else if (angleKind === "good" && positionKind === "perfect") sub += " ・ 向きは少しズレ";
           else if (positionKind === "good" && angleKind === "perfect") sub += " ・ 位置は少しズレ";
@@ -774,6 +840,7 @@
           G.holdOpenSince = 0;
           G.holdWarn = false;
           G.soloThrowAt = 0;
+          centers.forEach(function (c) { c.floatStall = false; });
           centers.forEach(function (c) {
             if (reason === "solo" && c.state === "held") {
               // Left behind by a one-sided throw: no pinch holds it up
@@ -813,6 +880,10 @@
         // they no longer come back to a fixed point on their own.
         function attemptAssistCatch(now, snap) {
           if (G.state !== "flying") return;
+          if (centers.some(function (c) { return c.balance; })) {
+            shakePrompt("手の上だ！ 振り上げてから挟もう");
+            return;
+          }
           var g = geom();
           var cy = snap ? snap.catchY : catchY();
           var flying = flyingCenters();
@@ -840,6 +911,7 @@
         // closing inward until the end boxes pinch them.
         function checkManualCatch(now) {
           if (mode !== "lr" || G.state !== "flying") return;
+          if (centers.some(function (c) { return c.balance; })) return;
           var g = geom();
           var flying = flyingCenters();
           if (!flying.length) return;
@@ -967,6 +1039,8 @@
           body.chase = 0; body.chaseTarget = 0; body.chaseBase = 0;
           centers.forEach(function (c) {
             c.state = "held"; c.angle = 0; c.vx = 0; c.vy = 0; c.angVel = 0; c.variant = 0;
+            c.balance = null; c.floatStall = false; c.airTime = 0;
+            c.stallTime = 0; c.stallTicks = 0; c.lastContactAt = 0;
             var p = heldCenterPos(c); c.x = p.x; c.y = p.y;
           });
           arms.forEach(function (arm) {
@@ -974,6 +1048,7 @@
             arm.x = arm.tx = h.x; arm.y = arm.ty = h.y; arm.vx = 0; arm.vy = 0; arm.pointerId = null;
           });
           pointers = {};
+          clearHazards();
           turnChip.classList.remove("on");
           setPrompt(readyPrompt());
         }
@@ -985,7 +1060,7 @@
           modeLrBtn.setAttribute("aria-pressed", mode === "lr" ? "true" : "false");
           if (mode === "lr") {
             modeHint.textContent = "左右の腕を別々に動かす";
-            stage.setAttribute("aria-label", "シガーボックスのセンタースピン。画面左半分のドラッグで左腕、右半分のドラッグで右腕を動かします。");
+            stage.setAttribute("aria-label", "シガーボックスのセンタースピン。画面左半分のドラッグで左腕、右半分のドラッグで右腕を動かします。空中の箱を手の上に乗せてストールすることもでき、箱が3秒以上浮いたままになってもストールと判定されます。10秒保つごとに加点されますが、風や足元に転がってくる道具が妨害します。");
           } else {
             modeHint.textContent = "両手で投げ、しゃがんで追って挟む";
             stage.setAttribute("aria-label", "シガーボックスのセンタースピン。両手で上にスワイプして投げ、投げた後は上下ドラッグで身体ごと沈んで箱を追いかけ、タップでキャッチします。");
@@ -1261,6 +1336,609 @@
           });
         }
 
+
+        // ---------- stall hazards ----------
+        // A stall is judged two ways: a box settling into balance on a
+        // hand, or a box simply staying floating in the middle for
+        // FLOAT_STALL_MS (resting on a hand/end box without settling,
+        // wedged between the end boxes, kept bouncing, ...). Either way
+        // it pays out every 10 continuous seconds, so it cannot be
+        // held forever for free: while a box is stalling, hazards arrive
+        // on a shrinking interval and grow stronger with each 10-second
+        // tick survived. Wind gusts push the box sideways (telegraphed
+        // before they hit); other people's props roll in along the floor
+        // and knock the performer's feet, shifting both arms and forcing
+        // a posture change. Wind and props alternate in shuffled pairs,
+        // and the five prop kinds cycle in shuffled order, so a long
+        // stall meets all of them.
+        var STALL_TICK_MS = 10000;
+        var FLOAT_STALL_MS = 3000; // floating this long = stall, balance or not
+        function stallTickPoints(tick) { return 300 + (tick - 1) * 100; }
+        var hazardTimer = null; // ms until the next hazard, counts only while stalling
+        var hazardBag = [], propBag = [];
+        var lastHazardKind = null, lastPropKind = null;
+        var wind = null; // {dir, t0, warnMs, gustMs, level, sounded, streaks}
+        var windForce = { dir: 0, alpha: 0, vd: 0 }; // live gust force, read by updateBalance
+        var rollingProps = [];
+        var hazardChipUntil = 0;
+        // The rolling prop is telegraphed by its owner's apology
+        // shouted in from the side the prop comes from — big manga
+        // lettering with emphasis lines, no warning chip. Phrases
+        // cycle in shuffled order so the same voice does not repeat
+        // back to back.
+        var apology = null; // {text, side, t0, durMs}; side -1 = from the left
+        var apologyBag = [], lastApology = null;
+        var APOLOGIES = [
+          "ごめーん！", "すみませーん！", "ごめんなさーい！",
+          "あっ、すみません！", "わるい、わるい！", "ごめん、ごめん！",
+          "あ、ごめーん！", "すまーん！"
+        ];
+        // knock scales how far a hit shoves the posture sideways. A
+        // cigar box to the feet hurts like nothing else on the floor,
+        // so it knocks the body roughly twice as far as any other prop.
+        var PROP_DEFS = {
+          ball:    { name: "ボール",         r: 0.21, travelMs: 1450, knock: 1 },
+          ring:    { name: "リング",         r: 0.30, travelMs: 1700, knock: 1 },
+          diabolo: { name: "ディアボロ",     r: 0.26, travelMs: 1950, knock: 1 },
+          club:    { name: "クラブ",         r: 0.24, travelMs: 1800, knock: 1 },
+          box:     { name: "シガーボックス", r: 0.30, travelMs: 2150, knock: 1.9 }
+        };
+        function shuffled(list) {
+          var a = list.slice();
+          for (var i = a.length - 1; i > 0; i--) {
+            var j = Math.floor(Math.random() * (i + 1));
+            var t = a[i]; a[i] = a[j]; a[j] = t;
+          }
+          return a;
+        }
+        function anyStall() {
+          return centers.some(function (c) { return c.balance || c.floatStall; });
+        }
+        function stallElapsed() {
+          var max = 0;
+          centers.forEach(function (c) {
+            if (c.balance || c.floatStall) max = Math.max(max, c.stallTime);
+          });
+          return max;
+        }
+        // The box has been floating for 3 seconds without the flight
+        // resolving: judge it a stall and start the hazards. If it is
+        // already balancing on a hand the stall (and its hazard clock)
+        // is already running, so this only locks the judgment in for
+        // the rest of the flight — tipping or tossing off the hand and
+        // settling again cannot reset the clock. A merely floating box
+        // gets the announcement and its first hazard almost at once
+        // (the wind warning / rolling prop is the telegraph), instead
+        // of the gentler delay a fresh hand balance gets.
+        function activateFloatStall(c, now) {
+          c.floatStall = true;
+          if (c.balance) return;
+          var g = geom();
+          floaters.push({ x: c.x, y: c.y - g.bh * 0.95, text: "ストール判定！",
+            life: 0, ttl: 1200, color: "#e8a100" });
+          burst(c.x, c.y, ["#f5b301", "#ffd94d", "#ffffff"], 10, 0.2);
+          tone(660, 990, 0.14, "sine", 0.05, 0);
+          setPrompt("3秒浮いた！ ストール判定、風と足元に注意");
+          if (hazardTimer === null) hazardTimer = 450;
+        }
+        // Per-flight clocks: airTime runs from the throw until the flight
+        // resolves (a normal throw is back in about a second and a half,
+        // so only a box being kept up somehow reaches 3 seconds), and
+        // the stall clock runs while the box is balancing or judged a
+        // floating stall, paying out every 10 seconds either way.
+        function updateStallClocks(now, dtMs) {
+          if (mode !== "lr" || G.state !== "flying") return;
+          var g = geom();
+          centers.forEach(function (c) {
+            if (c.state !== "flying") return;
+            c.airTime += dtMs;
+            if (!c.floatStall && c.airTime >= FLOAT_STALL_MS) activateFloatStall(c, now);
+            if (!c.balance && !c.floatStall) return;
+            c.stallTime += dtMs;
+            while (c.stallTime >= (c.stallTicks + 1) * STALL_TICK_MS) {
+              c.stallTicks += 1;
+              var pts = stallTickPoints(c.stallTicks);
+              G.score += pts;
+              floaters.push({ x: c.x, y: c.y - g.bh * 0.95,
+                text: "+" + pts + " ストール" + (c.stallTicks * 10) + "秒！",
+                life: 0, ttl: 1200, color: "#e8a100" });
+              burst(c.x, c.y - g.bh / 2, ["#f5b301", "#ffd94d", "#ffffff"], 16, 0.28);
+              tone(880, 880, 0.11, "sine", 0.06, 0);
+              tone(1174, 1174, 0.16, "sine", 0.06, 0.08);
+              tone(1568, 1568, 0.2, "sine", 0.05, 0.16);
+              setPrompt("ストール" + (c.stallTicks * 10) + "秒！ " +
+                (c.balance ? "まだ保てるか、振り上げて挟むか" : "まだ浮いていられるか、挟んで終わらせるか"));
+              updateHud(false);
+            }
+          });
+        }
+        function stallLevel() { return Math.floor(stallElapsed() / STALL_TICK_MS); }
+        function showHazardChip(text, now, durMs) {
+          hazardChip.textContent = text;
+          hazardChip.classList.add("on");
+          hazardChipUntil = now + durMs;
+        }
+        function showApology(side, now, durMs, propName) {
+          if (!apologyBag.length) apologyBag = shuffled(APOLOGIES);
+          if (apologyBag.length > 1 && apologyBag[apologyBag.length - 1] === lastApology) {
+            var swap = apologyBag[0];
+            apologyBag[0] = apologyBag[apologyBag.length - 1];
+            apologyBag[apologyBag.length - 1] = swap;
+          }
+          var text = apologyBag.pop();
+          lastApology = text;
+          apology = { text: text, side: side, t0: now, durMs: durMs };
+          // The shout replaces the warning chip, so clear any chip
+          // still up; the live region keeps the warning for screen
+          // readers, which cannot see the canvas lettering.
+          hazardChip.classList.remove("on");
+          hazardChipUntil = 0;
+          apologyLive.textContent = text + " 足元に" + propName + "が転がってくる";
+        }
+        function startWind(now) {
+          var dir = Math.random() < 0.5 ? -1 : 1;
+          var streaks = [];
+          for (var i = 0; i < 16; i++) {
+            streaks.push({
+              y: 0.06 + Math.random() * 0.72,
+              speed: 0.75 + Math.random() * 0.8,
+              len: 55 + Math.random() * 95,
+              phase: Math.random()
+            });
+          }
+          wind = {
+            dir: dir, t0: now, warnMs: 950, gustMs: 1550,
+            level: stallLevel(), sounded: false, streaks: streaks
+          };
+          showHazardChip(dir > 0 ? "風が吹く！ →" : "← 風が吹く！", now, wind.warnMs + wind.gustMs);
+          tone(dir > 0 ? 240 : 420, dir > 0 ? 420 : 240, 0.35, "sine", 0.03, 0);
+        }
+        function spawnProp(now) {
+          if (!propBag.length) propBag = shuffled(Object.keys(PROP_DEFS));
+          if (propBag.length > 1 && propBag[propBag.length - 1] === lastPropKind) {
+            var swap = propBag[0]; propBag[0] = propBag[propBag.length - 1];
+            propBag[propBag.length - 1] = swap;
+          }
+          var kind = propBag.pop();
+          lastPropKind = kind;
+          var def = PROP_DEFS[kind];
+          var dir = Math.random() < 0.5 ? 1 : -1; // travel direction
+          var g = geom();
+          var travelMs = Math.max(1050, def.travelMs - stallLevel() * 90);
+          var dist = W / 2 + 46 - g.bw * 0.55;
+          var speed = dist / travelMs;
+          rollingProps.push({
+            kind: kind, name: def.name, dir: dir,
+            x: dir > 0 ? -46 : W + 46,
+            vx: dir * speed, baseSpeed: speed,
+            rot: 0, hit: false, hopY: 0, vy: 0
+          });
+          // No warning chip: the owner shouts an apology in from the
+          // side the prop rolls in from, lasting about until it
+          // reaches the feet.
+          showApology(-dir, now, clamp(travelMs + 200, 1400, 2100), def.name);
+          tone(520, 330, 0.14, "triangle", 0.035, 0);
+        }
+        function triggerHazard(now) {
+          if (!hazardBag.length) {
+            hazardBag = shuffled(["wind", "prop"]);
+            if (hazardBag[hazardBag.length - 1] === lastHazardKind) hazardBag.reverse();
+          }
+          var kind = hazardBag.pop();
+          lastHazardKind = kind;
+          if (kind === "wind" && !wind) startWind(now);
+          else spawnProp(now);
+        }
+        // A prop reaches the feet: the whole posture shifts — both arm
+        // targets (and the finger mapping behind them) are knocked
+        // sideways and dipped, the body visibly stumbles, and any
+        // stalling box takes an impulse. The player has to drag the
+        // hands back under the box to recover.
+        function stumble(dir, now, prop) {
+          var g = geom();
+          var level = stallLevel();
+          var knock = PROP_DEFS[prop.kind].knock;
+          var shift = clamp(W * 0.026, 11, 22) * (1 + Math.min(level, 4) * 0.08) * knock;
+          var dip = 7 * knock;
+          arms.forEach(function (arm) {
+            arm.tx += dir * shift;
+            arm.ty += dip;
+            clampArmTarget(arm);
+          });
+          Object.keys(pointers).forEach(function (id) {
+            pointers[id].armStartX += dir * shift;
+            pointers[id].armStartY += dip;
+          });
+          centers.forEach(function (c) {
+            if (c.balance) {
+              c.balance.w += dir * (0.00021 + Math.min(level, 4) * 0.00003) * knock;
+              c.balance.vd += dir * 0.025 * knock;
+            } else if (c.floatStall && c.state === "flying") {
+              // Merely floating: the stumble knocks the box itself, so
+              // resting or wedging it somewhere is not a safe perch.
+              c.vx += dir * (0.055 + Math.min(level, 4) * 0.012) * knock;
+              c.vy -= 0.018;
+              c.angVel += dir * (0.00035 + Math.min(level, 4) * 0.00005) * knock;
+            }
+          });
+          body.stumbleDir = dir;
+          body.stumblePower = knock;
+          body.stumbleDur = 900 + (knock - 1) * 400;
+          body.stumbleUntil = now + body.stumbleDur;
+          burst(g.cx - dir * g.bw * 0.5, g.floorY, ["rgba(160,170,190,0.85)"], 10, 0.16);
+          tone(100, 55, 0.16, "sine", 0.07, 0);
+          tone(210, 130, 0.12, "triangle", 0.04, 0.02);
+        }
+        function updateHazards(now, dtMs) {
+          if (hazardChipUntil && now > hazardChipUntil) {
+            hazardChip.classList.remove("on");
+            hazardChipUntil = 0;
+          }
+          if (apology && now - apology.t0 > apology.durMs) apology = null;
+          // Wind: a warned gust with a smooth envelope. Alpha torques
+          // the stalling box over; vd shoves its centre downwind, so
+          // the saving move is to carry the hand downwind under it.
+          windForce.dir = 0; windForce.alpha = 0; windForce.vd = 0;
+          if (wind) {
+            var wt = now - wind.t0;
+            if (wt >= wind.warnMs && wt < wind.warnMs + wind.gustMs) {
+              if (!wind.sounded) {
+                wind.sounded = true;
+                tone(160, 640, 0.7, "sine", 0.045, 0);
+                tone(90, 320, 0.9, "triangle", 0.035, 0.05);
+              }
+              var gp = (wt - wind.warnMs) / wind.gustMs;
+              var env = Math.pow(Math.sin(gp * Math.PI), 0.7);
+              var lv = Math.min(wind.level, 5);
+              windForce.dir = wind.dir;
+              windForce.alpha = (1.35 + lv * 0.55) * 1e-6 * env;
+              windForce.vd = (0.7 + lv * 0.28) * 1e-4 * env;
+            } else if (wt >= wind.warnMs + wind.gustMs) {
+              wind = null;
+            }
+          }
+          // Rolling props travel along the floor to the feet, then
+          // bounce back the way they came.
+          var g = geom();
+          for (var i = rollingProps.length - 1; i >= 0; i--) {
+            var p = rollingProps[i];
+            if (!p.hit && p.kind === "club") {
+              // A club rolls unevenly: it surges as the fat end comes over.
+              p.vx = p.dir * p.baseSpeed * (1 + 0.32 * Math.sin(p.rot * 2));
+            }
+            p.x += p.vx * dtMs;
+            p.rot += (p.vx / Math.max(14, g.bw * PROP_DEFS[p.kind].r)) * dtMs;
+            if (p.hopY < 0 || p.vy !== 0) {
+              p.hopY += p.vy * dtMs;
+              p.vy += gravity() * dtMs;
+              if (p.hopY >= 0) { p.hopY = 0; p.vy = 0; }
+            }
+            if (!p.hit) {
+              var footEdge = g.cx - p.dir * g.bw * 0.5;
+              var reached = p.dir > 0
+                ? p.x + g.bw * PROP_DEFS[p.kind].r >= footEdge
+                : p.x - g.bw * PROP_DEFS[p.kind].r <= footEdge;
+              if (reached) {
+                p.hit = true;
+                if (G.state === "flying" && anyStall()) stumble(p.dir, now, p);
+                else tone(120, 70, 0.1, "sine", 0.04, 0);
+                p.vx = -p.dir * p.baseSpeed * (p.kind === "ball" ? 0.6 : 0.42);
+                p.vy = p.kind === "ball" ? -0.24 : p.kind === "diabolo" ? -0.13 :
+                       p.kind === "ring" ? -0.08 : 0;
+                if (p.vy) p.hopY = -0.01;
+              }
+            }
+            if (p.x < -100 || p.x > W + 100) rollingProps.splice(i, 1);
+          }
+          // Scheduling: the clock only runs while a stall is actually
+          // being held (balanced on a hand, or floating past the
+          // 3-second judgment), so brief accidental touches stay
+          // hazard-free and pinching the box ends it cleanly.
+          if (G.state === "flying" && anyStall()) {
+            if (hazardTimer === null) hazardTimer = 3600;
+            hazardTimer -= dtMs;
+            if (hazardTimer <= 0) {
+              triggerHazard(now);
+              hazardTimer = clamp(5200 - stallElapsed() * 0.055, 2800, 5200) +
+                Math.random() * 700;
+            }
+          } else {
+            hazardTimer = null;
+          }
+        }
+        function clearHazards() {
+          wind = null;
+          apology = null;
+          rollingProps = [];
+          hazardTimer = null;
+          hazardChipUntil = 0;
+          hazardChip.classList.remove("on");
+          body.stumbleDir = 0;
+          body.stumbleUntil = 0;
+          body.stumblePower = 1;
+          body.stumbleDur = 900;
+        }
+
+        // ---------- hand contact & stall (LR mode) ----------
+        // The hand's hitbox is a circle sitting on the top face of the
+        // end box, centre a little above the face so most of the circle
+        // pokes up over the box (roughly where the drawn palm is). The
+        // airborne center box collides as the full rectangle it is:
+        // corners, side faces and flat faces all count.
+        function handCollider(arm) {
+          var g = geom();
+          var tilt = endBoxTilt(arm);
+          var lx = arm.side * g.bw * 0.02, ly = -g.bh * 0.60;
+          return {
+            x: arm.x + lx * Math.cos(tilt) - ly * Math.sin(tilt),
+            y: arm.y + lx * Math.sin(tilt) + ly * Math.cos(tilt),
+            r: g.bw * 0.20, vx: arm.vx, vy: arm.vy
+          };
+        }
+        // Angle split into the nearest flat orientation (short edge to
+        // the pinch, every half turn) plus the tilt away from it.
+        function flatPhi(angle) {
+          var base = Math.round(angle / Math.PI) * Math.PI;
+          return { base: base, phi: angle - base };
+        }
+        function balanceY(c, hand) {
+          var g = geom();
+          var bal = c.balance;
+          var contactY = hand.y - Math.sqrt(Math.max(hand.r * hand.r * 0.28,
+            hand.r * hand.r - Math.min(bal.d * bal.d, hand.r * hand.r * 0.72)));
+          return contactY - (g.bh / 2) / Math.cos(bal.phi) + bal.d * Math.tan(bal.phi);
+        }
+        function enterBalance(c, arm, hand, now, qx, qy) {
+          var fp = flatPhi(c.angle);
+          c.balance = {
+            side: arm.side, base: fp.base,
+            phi: clamp(fp.phi * 0.78, -0.5, 0.5), // the palm flattens the landing
+            w: c.angVel * 0.3, // and grips away most of the spin
+            d: c.x - hand.x,
+            vd: clamp((c.vx - hand.vx) * 0.4, -0.25, 0.25),
+            yOffset: 0, prevY: c.y, age: 0,
+            prevHvx: clamp(arm.vx, -0.65, 0.65), handAccel: 0
+          };
+          c.balance.yOffset = clamp(c.y - balanceY(c, hand), -18, 18);
+          // Settling onto the hand after a floating-stall judgment keeps
+          // that stall's clock; a fresh balance starts its own.
+          if (!c.floatStall) { c.stallTime = 0; c.stallTicks = 0; }
+          c.vx = hand.vx + c.balance.vd;
+          c.angle = c.balance.base + c.balance.phi;
+          c.angVel = c.balance.w;
+          c.lastContactAt = now;
+          burst(qx, qy, ["rgba(160,170,190,0.8)"], 5, 0.1);
+          tone(150, 85, 0.09, "sine", 0.055, 0);
+          if (G.state === "flying") {
+            setPrompt(c.floatStall ? "ストール判定中！ 10秒ごとに加点、風と足元に注意"
+                                   : "ストール！ 10秒保てば加点、風と足元に注意");
+          }
+        }
+        function exitBalance(c, now, reason) {
+          var bal = c.balance;
+          if (!bal) return;
+          var arm = armOf(bal.side);
+          c.vx = clamp(clamp(arm.vx, -0.65, 0.65) + bal.vd, -0.9, 0.9);
+          c.angVel = bal.w;
+          if (reason === "toss") {
+            c.vy = clamp(arm.vy, -0.85, -0.3) * 0.92;
+            c.angVel += clamp(bal.d, -30, 30) * (-c.vy) * 0.00012;
+            tone(320, 700, 0.16, "sine", 0.045, 0);
+          } else if (reason === "drop") {
+            c.vy = Math.min(c.vy, 0.05); // the hand fell away under it
+          } else {
+            c.vy = clamp(c.vy, -0.5, 0.5);
+          }
+          c.balance = null;
+          c.balanceCoolUntil = now + 380;
+          c.lastContactAt = now;
+          if (G.state === "flying" &&
+              !centers.some(function (o) { return o.balance; })) {
+            setPrompt(c.floatStall ? "ストール判定中！ 挟んで終わらせるか、保ち続けるか"
+                                   : "外で迎えて、光る向きで閉じる");
+          }
+        }
+        // While a box rests on the hand it is a small inverted pendulum:
+        // tilt feeds on itself, the support offset (how far the box's
+        // centre sits from the hand's centre) torques it back or over,
+        // and palm grip drags the box along with the hand only weakly,
+        // so moving the hand under the centre is how you save it.
+        function updateBalance(c, now, dtMs) {
+          var bal = c.balance;
+          var arm = armOf(bal.side);
+          var hand = handCollider(arm);
+          var g = geom();
+          var grav = gravity();
+          bal.age += dtMs;
+          if (bal.age > 140 && arm.vy < -0.3) { exitBalance(c, now, "toss"); return; }
+          if (bal.age > 140 && arm.vy > 0.48) { exitBalance(c, now, "drop"); return; }
+          var hvx = clamp(arm.vx, -0.65, 0.65);
+          var accelRaw = dtMs > 0 ? (hvx - bal.prevHvx) / dtMs : 0;
+          bal.prevHvx = hvx;
+          bal.handAccel += (clamp(accelRaw, -0.0035, 0.0035) - bal.handAccel) *
+            Math.min(1, dtMs / 45);
+          var hx = g.bw / 2;
+          // Tilt dynamics, scaled gently with box size so a phone-sized
+          // box does not tip faster than a player can react.
+          var A = 1.0e-5 * Math.sqrt(100 / g.bw) * (grav / 0.001);
+          // The palm's flatness partly rights the box, enough that a
+          // skilled stall can reach the 10-second ticks; the hazards
+          // are what eventually end it.
+          var align = 0.4 * A;
+          var B = 8e-7 * (100 / g.bw) * (grav / 0.001);
+          var steps = Math.max(1, Math.ceil(dtMs / 4));
+          var h = dtMs / steps;
+          for (var i = 0; i < steps; i++) {
+            var alpha = A * Math.sin(bal.phi) - align * Math.sin(2 * bal.phi) +
+              B * bal.d - 0.012 * bal.w + windForce.dir * windForce.alpha;
+            bal.w += alpha * h;
+            bal.phi += bal.w * h;
+            var gripAx = clamp(-bal.vd / 60, -2.4 * grav, 2.4 * grav);
+            bal.vd += (gripAx - 3e-5 * (66 / g.bw) * bal.d +
+              0.1 * grav * Math.sin(bal.phi) - bal.handAccel +
+              windForce.dir * windForce.vd) * h;
+            bal.d += bal.vd * h;
+          }
+          bal.yOffset *= Math.exp(-dtMs / 70);
+          c.x = hand.x + bal.d;
+          c.y = balanceY(c, hand) + bal.yOffset;
+          c.vy = dtMs > 0 ? clamp((c.y - bal.prevY) / dtMs, -1, 1) : 0;
+          bal.prevY = c.y;
+          c.vx = hvx + bal.vd;
+          c.angle = bal.base + bal.phi;
+          c.angVel = bal.w;
+          c.lastContactAt = now;
+          // The stall clock and its 10-second ticks live in
+          // updateStallClocks, shared with floating stalls.
+          if (Math.abs(bal.phi) > 1.05 || Math.abs(bal.d) > hx * 0.92) {
+            exitBalance(c, now, "tip");
+          }
+        }
+        // Rectangle (center box) against circle (hand). A flat face
+        // landing on the hand with manageable spin settles into the
+        // balance state above; anything else is a plain rigid contact
+        // with friction, so corners knock, sides shove and a spinning
+        // box can squirt off the hand.
+        function resolveHandContact(c, arm, now, h) {
+          // Hands may cross under a rising box to get into position;
+          // contact begins as the box comes back down onto the hand.
+          if (c.vy < -0.12) return false;
+          var g = geom();
+          var hx = g.bw / 2, hy = g.bh / 2;
+          var hand = handCollider(arm);
+          var cos = Math.cos(c.angle), sin = Math.sin(c.angle);
+          var dx = hand.x - c.x, dy = hand.y - c.y;
+          var lx = dx * cos + dy * sin, ly = -dx * sin + dy * cos;
+          var qlx, qly, inside = false;
+          if (Math.abs(lx) < hx && Math.abs(ly) < hy) {
+            inside = true;
+            if (hx - Math.abs(lx) < hy - Math.abs(ly)) {
+              qlx = (lx < 0 ? -hx : hx); qly = ly;
+            } else {
+              qlx = lx; qly = (ly < 0 ? -hy : hy);
+            }
+          } else {
+            qlx = clamp(lx, -hx, hx); qly = clamp(ly, -hy, hy);
+          }
+          var qx = c.x + qlx * cos - qly * sin;
+          var qy = c.y + qlx * sin + qly * cos;
+          var nx = qx - hand.x, ny = qy - hand.y;
+          var dist = Math.hypot(nx, ny);
+          var pen = inside ? hand.r + dist : hand.r - dist;
+          if (pen <= 0) return false;
+          if (dist < 1e-6) { nx = 0; ny = -1; } else { nx /= dist; ny /= dist; }
+          c.lastContactAt = now;
+          var hvx = clamp(arm.vx, -0.45, 0.45);
+          var hvy = clamp(arm.vy, -0.45, 0.45);
+          var rx = qx - c.x, ry = qy - c.y;
+          var ux = (c.vx - c.angVel * ry) - hvx;
+          var uy = (c.vy + c.angVel * rx) - hvy;
+          var un = ux * nx + uy * ny;
+          var face = Math.abs(Math.abs(qly) - hy) < 1.5 && Math.abs(qlx) < hx * 0.95;
+          var fp = flatPhi(c.angle);
+          // The underside of the box (flat face or its corner) on the hand.
+          var underside = Math.abs(Math.abs(qly) - hy) < 1.5 &&
+            qly * (Math.round(fp.base / Math.PI) % 2 === 0 ? 1 : -1) > 0;
+          if (underside && ny < -0.6 && c.y < hand.y && c.vy > -0.18 &&
+              Math.abs(fp.phi) <= 1.0 && Math.abs(c.angVel) <= 0.0075 &&
+              Math.abs(c.x - hand.x) <= hx * 1.0 && un > -0.92 &&
+              now >= c.balanceCoolUntil && now - c.launchedAt > 90 &&
+              (G.state === "flying" || G.state === "missed")) {
+            enterBalance(c, arm, hand, now, qx, qy);
+            return true;
+          }
+          var push = Math.min(pen * 0.85, 4); // never bulldoze the box
+          c.x += nx * push;
+          c.y += ny * push;
+          rx = qx + nx * push - c.x;
+          ry = qy + ny * push - c.y;
+          var inertia = (g.bw * g.bw + g.bh * g.bh) / 12;
+          var jn = 0;
+          if (un < 0) {
+            var e = un < -0.24 ? 0.07 : 0; // a soft palm, barely any bounce
+            var rn = rx * ny - ry * nx;
+            jn = -(1 + e) * un / (1 + rn * rn / inertia);
+            c.vx += jn * nx; c.vy += jn * ny;
+            c.angVel += (rx * jn * ny - ry * jn * nx) / inertia;
+            if (face && ny < -0.5) c.angVel *= Math.exp(-jn * 1.1);
+            if (un < -0.3 && now > c.bounceCoolUntil) {
+              c.bounceCoolUntil = now + 320;
+              tone(125, 80, 0.1, "sine", 0.05, 0);
+              burst(qx, qy, ["rgba(160,170,190,0.8)"], 6, 0.14);
+            }
+          }
+          var tx = -ny, ty = nx;
+          ux = (c.vx - c.angVel * ry) - hvx;
+          uy = (c.vy + c.angVel * rx) - hvy;
+          var ut = ux * tx + uy * ty;
+          var rt = rx * ty - ry * tx;
+          var jt = -ut / (1 + rt * rt / inertia);
+          var cap = (face ? 0.9 : 0.55) * Math.max(jn, gravity() * h * 1.2);
+          jt = clamp(jt, -cap, cap);
+          c.vx += jt * tx; c.vy += jt * ty;
+          c.angVel += (rx * jt * ty - ry * jt * tx) / inertia;
+          if (ny < -0.5 && Math.abs(Math.abs(qly) - hy) < 1.5) {
+            c.angVel *= Math.exp(-h / 30);
+            c.angVel += -(8e-6 * 100 / g.bw) * Math.sin(2 * c.angle) * h;
+            if (face) c.vx += (hvx - c.vx) * (1 - Math.exp(-h / 120));
+          }
+          return true;
+        }
+
+
+        // The end box's top face is solid too: a center box landing
+        // beside the hand knocks on the top edge instead of sinking
+        // through the end box. Only from above, so pinching the sides
+        // is never disturbed.
+        function resolveEndTopContact(c, arm, now, h) {
+          if (c.vy < -0.12) return false;
+          var g = geom();
+          var hx = g.bw / 2, hy = g.bh / 2;
+          var topY = arm.y - hy;
+          if (c.y >= topY) return false;
+          var cos = Math.cos(c.angle), sin = Math.sin(c.angle);
+          var samples = [[-hx, -hy], [0, -hy], [hx, -hy], [-hx, 0],
+                         [hx, 0], [-hx, hy], [0, hy], [hx, hy]];
+          var best = null;
+          for (var i = 0; i < samples.length; i++) {
+            var px = c.x + samples[i][0] * cos - samples[i][1] * sin;
+            var py = c.y + samples[i][0] * sin + samples[i][1] * cos;
+            if (px < arm.x - hx || px > arm.x + hx) continue;
+            if (py <= topY || py > topY + g.bh * 0.7) continue;
+            if (!best || py > best.y) best = { x: px, y: py };
+          }
+          if (!best) return false;
+          c.lastContactAt = now;
+          var pen = best.y - topY;
+          c.y -= Math.min(pen * 0.85, 4);
+          var rx = best.x - c.x, ry = best.y - c.y;
+          var hvx = clamp(arm.vx, -0.45, 0.45);
+          var hvy = clamp(arm.vy, -0.45, 0.45);
+          var uy = (c.vy + c.angVel * rx) - hvy;
+          var inertia = (g.bw * g.bw + g.bh * g.bh) / 12;
+          var jn = 0;
+          if (uy > 0) {
+            var e = uy > 0.24 ? 0.07 : 0;
+            jn = (1 + e) * uy / (1 + rx * rx / inertia);
+            c.vy -= jn;
+            c.angVel += (-rx * jn) / inertia;
+            if (uy > 0.3 && now > c.bounceCoolUntil) {
+              c.bounceCoolUntil = now + 320;
+              tone(125, 80, 0.1, "sine", 0.05, 0);
+              burst(best.x, topY, ["rgba(160,170,190,0.8)"], 6, 0.14);
+            }
+          }
+          var ut = (c.vx - c.angVel * ry) - hvx;
+          var jt = -ut / (1 + ry * ry / inertia);
+          var cap = 0.55 * Math.max(jn, gravity() * h * 1.2);
+          jt = clamp(jt, -cap, cap);
+          c.vx += jt;
+          c.angVel += (-ry * jt) / inertia;
+          c.angVel *= Math.exp(-h / 30);
+          c.angVel += -(8e-6 * 100 / g.bw) * Math.sin(2 * c.angle) * h;
+          return true;
+        }
+
         // ---------- update ----------
         function updateBody(now, dtMs) {
           var target = 0;
@@ -1328,25 +2006,34 @@
             if (c.state === "held") {
               var p = heldCenterPos(c);
               c.x = p.x; c.y = p.y;
+            } else if (c.balance) {
+              updateBalance(c, now, dtMs);
             } else if (c.state === "flying" || c.state === "falling") {
-              c.vy += grav * dtMs;
-              c.x += c.vx * dtMs;
-              c.y += c.vy * dtMs;
-              c.angle += c.angVel * dtMs;
-              // Knocking the top of an end box deflects it outward.
-              if (c.state === "flying" && now > c.bounceCoolUntil) {
-                var arm = armOf(c.side);
-                if (Math.abs(c.x - arm.x) < g.bw * 0.92 && arm.y - c.y > g.bh * 0.55 && arm.y - c.y < g.bh * 1.05 && c.vy > 0.05) {
-                  c.y = arm.y - g.bh;
-                  c.vy = -c.vy * 0.26;
-                  c.vx += c.side * 0.012;
-                  c.angVel *= 0.85; // the knock also disturbs the spin
-                  c.bounceCoolUntil = now + 350;
-                  tone(120, 80, 0.1, "sine", 0.05, 0);
-                  burst(c.x, c.y + g.bh / 2, ["rgba(160,170,190,0.8)"], 6, 0.14);
+              // Substep so a fast box cannot tunnel through the hand.
+              var steps = Math.max(1, Math.ceil(dtMs / 4));
+              var h = dtMs / steps;
+              for (var i = 0; i < steps; i++) {
+                c.vy += grav * h;
+                if (c.floatStall && windForce.dir) {
+                  // A gust shoves a merely-floating stall box downwind
+                  // and twists it, just as it torques a balanced one.
+                  c.vx += windForce.dir * windForce.vd * h;
+                  c.angVel += windForce.dir * windForce.alpha * 0.6 * h;
+                }
+                c.x += c.vx * h;
+                c.y += c.vy * h;
+                c.angle += c.angVel * h;
+                if (mode === "lr") {
+                  for (var a = 0; a < arms.length; a++) {
+                    if (!resolveHandContact(c, arms[a], now, h)) {
+                      resolveEndTopContact(c, arms[a], now, h);
+                    }
+                    if (c.balance) break;
+                  }
+                  if (c.balance) break;
                 }
               }
-              if (c.state === "falling") {
+              if (!c.balance && c.state === "falling") {
                 var restY = g.floorY - g.bh * 0.62;
                 if (c.y >= restY && c.vy > 0) {
                   c.y = restY;
@@ -1369,9 +2056,11 @@
             if (G.state === "flying") {
               // Sinking with the boxes buys time, but only down to the
               // floor: wait too long in a crouch and they land anyway.
+              // A box resting (or just bouncing) on a hand is not dropped.
               var missY = Math.max(g.rowY + Math.max(88, H * 0.17),
                                    catchY() + Math.max(70, H * 0.13));
               var dropped = flyingCenters().some(function (c) {
+                if (c.balance || now - c.lastContactAt < 220) return false;
                 return (c.y > missY && c.vy > 0) || c.y > g.floorY - g.bh * 0.5;
               });
               if (dropped) startMiss("late", now);
@@ -1437,6 +2126,7 @@
               G.landedAt = now;
               centers.forEach(function (c) {
                 if (c.state === "settled" || c.state === "falling") {
+                  c.balance = null;
                   c.state = "recover";
                   c.fromX = c.x; c.fromY = c.y; c.fromAngle = c.angle;
                 }
@@ -1466,6 +2156,7 @@
         function update(now, dtMs) {
           updateKeys(dtMs, now);
           updateBody(now, dtMs);
+          updateHazards(now, dtMs);
           G.squash = Math.max(0, G.squash - dtMs / 240);
           if (G.state === "squeezing") updateSqueeze(now);
           else {
@@ -1474,6 +2165,7 @@
             updateCenters(now, dtMs);
             checkHoldDrop(now);
           }
+          updateStallClocks(now, dtMs);
           if (G.state === "flying") updateTurnChip();
           if (G.state === "caught" && now - G.stateT > 460) {
             G.state = "ready";
@@ -1566,7 +2258,7 @@
           var g = geom();
           return { x: g.cx + side * g.bw * 0.78, y: H * 0.465 + bodyDrop() * 0.9 };
         }
-        function drawBody(pal) {
+        function drawBody(pal, now) {
           var g = geom();
           var drop = bodyDrop();
           var lim = chaseLimits();
@@ -1579,6 +2271,14 @@
           var headR = g.bw * 0.34;
           var headY = shoulderY - headR * 1.55;
           ctx.save();
+          // A prop at the feet knocks the whole body into a brief lean
+          // around the floor point, in the direction it was travelling.
+          if (now && now < body.stumbleUntil) {
+            var sp = clamp(1 - (body.stumbleUntil - now) / body.stumbleDur, 0, 1);
+            ctx.translate(g.cx, g.floorY);
+            ctx.rotate(body.stumbleDir * 0.06 * body.stumblePower * Math.sin(sp * Math.PI));
+            ctx.translate(-g.cx, -g.floorY);
+          }
           ctx.lineCap = "round";
           ctx.lineJoin = "round";
           // Legs with visible knees: they bend outward as the body sinks
@@ -1872,6 +2572,242 @@
           ctx.fillText("上下ドラッグ", labelX, fingerY + 0.5);
           ctx.restore();
         }
+        // Wind streaks: faint and slow during the warning, fast and
+        // clear during the gust, always travelling in the gust's
+        // direction so the player can lean the hand into it.
+        function drawWind(now, pal) {
+          if (!wind) return;
+          var wt = now - wind.t0;
+          var gusting = wt >= wind.warnMs;
+          var gp = gusting ? clamp((wt - wind.warnMs) / wind.gustMs, 0, 1) : 0;
+          var env = gusting ? Math.pow(Math.sin(gp * Math.PI), 0.7) : 0.35;
+          var speed = reduced ? 0.12 : gusting ? 0.55 : 0.22;
+          ctx.save();
+          ctx.lineCap = "round";
+          wind.streaks.forEach(function (s) {
+            var travel = (s.phase + wt / 1000 * speed * s.speed) % 1;
+            var x = wind.dir > 0 ? -130 + travel * (W + 260) : W + 130 - travel * (W + 260);
+            var y = s.y * H;
+            var len = s.len * (gusting ? 1.25 : 0.8);
+            ctx.globalAlpha = (gusting ? 0.5 : 0.2) * env;
+            ctx.strokeStyle = pal.chipInk;
+            ctx.lineWidth = 2.4;
+            ctx.beginPath();
+            ctx.moveTo(x - wind.dir * len, y + 5);
+            ctx.quadraticCurveTo(x - wind.dir * len * 0.5, y - 7, x, y);
+            ctx.stroke();
+            // A speck of dust riding the head of each streak.
+            ctx.globalAlpha = (gusting ? 0.65 : 0.25) * env;
+            ctx.fillStyle = pal.chipInk;
+            ctx.beginPath();
+            ctx.arc(x + wind.dir * 7, y - 2, 2.2, 0, Math.PI * 2);
+            ctx.fill();
+          });
+          ctx.restore();
+        }
+        // The prop owner's apology, shouted in from off-screen on the
+        // side the prop rolls in from: big white manga lettering with
+        // a dark outline and two pairs of emphasis lines on the outer
+        // side, converging toward the edge the voice comes from. It
+        // slides in with a small overshoot, holds while the prop
+        // approaches, then fades as the prop reaches the feet.
+        function drawApology(now, pal) {
+          if (!apology) return;
+          var t = now - apology.t0;
+          if (t < 0 || t > apology.durMs) return;
+          var side = apology.side;
+          var inP = reduced ? 1 : clamp(t / 240, 0, 1);
+          // Ease-out-back: rushes in, overshoots a touch, settles.
+          var back = 1 + 2.2 * Math.pow(inP - 1, 3) + 1.2 * Math.pow(inP - 1, 2);
+          var fadeIn = reduced ? 1 : clamp(t / 90, 0, 1);
+          var fadeOut = clamp((apology.durMs - t) / 320, 0, 1);
+          // Size the lettering to the phrase: short shouts come out
+          // bigger, long ones still fit beside the performer.
+          ctx.save();
+          ctx.font = "900 100px 'Hiragino Maru Gothic ProN', 'Hiragino Sans', sans-serif";
+          var w100 = Math.max(1, ctx.measureText(apology.text).width);
+          var fontSize = clamp((W * 0.60) / w100 * 100, 24, Math.min(58, H * 0.085));
+          var textW = w100 * fontSize / 100;
+          var lineSpace = fontSize * 0.95; // room for the emphasis lines
+          var margin = 14;
+          var baseX = side < 0 ? margin + lineSpace + textW / 2
+                               : W - margin - lineSpace - textW / 2;
+          var slide = (1 - back) * (textW * 0.45 + 30);
+          var wobble = reduced ? 0 : Math.sin(t / 95) * 0.008 * inP;
+          ctx.globalAlpha = Math.min(fadeIn, fadeOut);
+          ctx.translate(baseX + side * slide, H * 0.335);
+          ctx.rotate(side * 0.045 + wobble); // inner edge lifted, shouting inward
+          var pop = 0.82 + 0.18 * back;
+          ctx.scale(pop, pop);
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          // Emphasis lines: a pair above and a pair below, on the
+          // outer side, angled to converge toward the screen edge.
+          var outerX = side * (textW / 2 + lineSpace * 0.55);
+          var strokes = [];
+          for (var i = 0; i < 2; i++) {
+            var off = side * i * fontSize * 0.36;
+            var drop = i * fontSize * 0.14;
+            strokes.push([
+              outerX + off - side * fontSize * 0.34, -fontSize * 1.28 + drop,
+              outerX + off + side * fontSize * 0.34, -fontSize * 0.58 + drop
+            ]);
+            strokes.push([
+              outerX + off - side * fontSize * 0.34, fontSize * 1.28 - drop,
+              outerX + off + side * fontSize * 0.34, fontSize * 0.58 - drop
+            ]);
+          }
+          // White halo first, then the dark core, so the lines read
+          // on both the light and dark stage.
+          [[fontSize * 0.24, "#ffffff"], [fontSize * 0.13, "#1d2433"]].forEach(function (pass) {
+            ctx.strokeStyle = pass[1];
+            ctx.lineWidth = pass[0];
+            ctx.beginPath();
+            strokes.forEach(function (s) {
+              ctx.moveTo(s[0], s[1]);
+              ctx.lineTo(s[2], s[3]);
+            });
+            ctx.stroke();
+          });
+          ctx.font = "900 " + fontSize + "px 'Hiragino Maru Gothic ProN', 'Hiragino Sans', sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillStyle = pal.accent;
+          ctx.fillText(apology.text, 3, fontSize * 0.09);
+          ctx.strokeStyle = "#1d2433";
+          ctx.lineWidth = fontSize * 0.16;
+          ctx.strokeText(apology.text, 0, 0);
+          ctx.fillStyle = "#ffffff";
+          ctx.fillText(apology.text, 0, 0);
+          ctx.restore();
+        }
+        // A stray prop rolling along the floor toward the feet. Each
+        // kind reads differently at a glance: striped ball, upright
+        // ring, wobbling diabolo, uneven club, tumbling cigar box.
+        function drawProp(p, pal) {
+          var g = geom();
+          var r = g.bw * PROP_DEFS[p.kind].r;
+          ctx.save();
+          ctx.fillStyle = pal.shadow;
+          ctx.globalAlpha = 0.35;
+          ctx.beginPath();
+          ctx.ellipse(p.x, g.floorY + 9, r * 0.95, 6, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+          if (p.kind === "box") {
+            var bw2 = g.bw * 0.66, bh2 = g.bh * 0.66;
+            var bob = Math.abs(Math.sin(p.rot)) * bh2 * 0.16;
+            drawBox(p.x, g.floorY - bh2 / 2 - bob + p.hopY, bw2, bh2, p.rot, 1);
+            return;
+          }
+          var cy = g.floorY - (p.kind === "diabolo" ? r * 0.8 :
+                   p.kind === "club" ? r * 0.72 : r) + p.hopY;
+          ctx.save();
+          ctx.translate(p.x, cy);
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          if (p.kind === "ball") {
+            ctx.rotate(p.rot);
+            ctx.beginPath();
+            ctx.arc(0, 0, r, 0, Math.PI * 2);
+            ctx.fillStyle = "#e2483a";
+            ctx.fill();
+            ctx.save();
+            ctx.clip();
+            ctx.fillStyle = "#ffd94d";
+            ctx.fillRect(-r, -r * 0.34, r * 2, r * 0.68);
+            ctx.fillStyle = "#ffffff";
+            ctx.beginPath();
+            ctx.ellipse(0, 0, r * 0.42, r, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+            ctx.strokeStyle = "rgba(25,34,52,0.35)";
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.arc(0, 0, r, 0, Math.PI * 2);
+            ctx.stroke();
+          } else if (p.kind === "ring") {
+            // A plain white ring: a hairline outline underneath keeps
+            // it readable against the pale floor in light mode.
+            ctx.rotate(p.rot);
+            ctx.strokeStyle = "rgba(25,34,52,0.35)";
+            ctx.lineWidth = g.bw * 0.09;
+            ctx.beginPath();
+            ctx.arc(0, 0, r - g.bw * 0.04, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.strokeStyle = "#ffffff";
+            ctx.lineWidth = g.bw * 0.075;
+            ctx.beginPath();
+            ctx.arc(0, 0, r - g.bw * 0.04, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.strokeStyle = "rgba(25,34,52,0.14)";
+            ctx.lineWidth = g.bw * 0.025;
+            ctx.beginPath();
+            ctx.arc(0, 0, r - g.bw * 0.065, Math.PI * 1.05, Math.PI * 1.55);
+            ctx.stroke();
+            // Faint marker dot so the rolling rotation reads.
+            ctx.fillStyle = "rgba(25,34,52,0.28)";
+            ctx.beginPath();
+            ctx.arc(r - g.bw * 0.04, 0, g.bw * 0.045, 0, Math.PI * 2);
+            ctx.fill();
+          } else if (p.kind === "diabolo") {
+            ctx.rotate(Math.sin(p.rot) * 0.16); // wobbles as it rolls
+            var rimX = r * 1.08, rimY = r * 0.8;
+            ctx.fillStyle = "#7c4dbd";
+            ctx.beginPath();
+            ctx.moveTo(0, 0); ctx.lineTo(-rimX, -rimY); ctx.lineTo(-rimX, rimY);
+            ctx.closePath(); ctx.fill();
+            ctx.fillStyle = "#9a6fd6";
+            ctx.beginPath();
+            ctx.moveTo(0, 0); ctx.lineTo(rimX, -rimY); ctx.lineTo(rimX, rimY);
+            ctx.closePath(); ctx.fill();
+            ctx.strokeStyle = "rgba(25,34,52,0.4)";
+            ctx.lineWidth = 1.6;
+            [-rimX, rimX].forEach(function (ex) {
+              ctx.beginPath();
+              ctx.ellipse(ex, 0, r * 0.16, rimY, 0, 0, Math.PI * 2);
+              ctx.stroke();
+            });
+            ctx.fillStyle = "#3a2a1c";
+            ctx.beginPath();
+            ctx.arc(0, 0, r * 0.17, 0, Math.PI * 2);
+            ctx.fill();
+          } else if (p.kind === "club") {
+            // Lying on its side, a club rolls around its long axis:
+            // it stays roughly horizontal, rocking as the fat end
+            // comes over, with the stripe travelling around the body.
+            ctx.scale(p.dir, 1); // fat end leading
+            ctx.rotate(Math.sin(p.rot) * 0.1);
+            var L = g.bw * 0.98;
+            // Handle with knob.
+            ctx.strokeStyle = "#33456e";
+            ctx.lineWidth = g.bw * 0.085;
+            ctx.beginPath();
+            ctx.moveTo(-L / 2, 0);
+            ctx.lineTo(-L * 0.02, 0);
+            ctx.stroke();
+            ctx.fillStyle = "#33456e";
+            ctx.beginPath();
+            ctx.arc(-L / 2, 0, g.bw * 0.075, 0, Math.PI * 2);
+            ctx.fill();
+            // Fat body, tapering to the neck.
+            ctx.fillStyle = "#ffffff";
+            ctx.strokeStyle = "rgba(25,34,52,0.35)";
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.moveTo(-L * 0.06, -g.bw * 0.055);
+            ctx.quadraticCurveTo(L * 0.28, -r * 0.95, L / 2, 0);
+            ctx.quadraticCurveTo(L * 0.28, r * 0.95, -L * 0.06, g.bw * 0.055);
+            ctx.closePath();
+            ctx.fill(); ctx.stroke();
+            ctx.fillStyle = "#e2483a";
+            ctx.beginPath();
+            ctx.ellipse(L * 0.3, Math.sin(p.rot) * r * 0.34, g.bw * 0.07,
+              r * 0.78 * Math.max(0.35, Math.abs(Math.cos(p.rot))), 0, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
+        }
         function draw(now) {
           var pal = palette();
           var g = geom();
@@ -1895,7 +2831,10 @@
           ctx.lineWidth = 2;
           ctx.beginPath(); ctx.moveTo(0, g.floorY); ctx.lineTo(W, g.floorY); ctx.stroke();
 
-          drawBody(pal);
+          drawBody(pal, now);
+
+          // Stray props rolling in along the floor, in front of the legs.
+          rollingProps.forEach(function (p) { drawProp(p, pal); });
 
           // Catch guides at the outward crossing points.
           if (G.state === "flying") {
@@ -1973,6 +2912,18 @@
             });
           }
 
+          // Soft shadow where a balanced box rests on the hand.
+          centers.forEach(function (c) {
+            if (!c.balance) return;
+            var hand = handCollider(armOf(c.balance.side));
+            ctx.save();
+            ctx.fillStyle = "rgba(30,20,20,0.16)";
+            ctx.beginPath();
+            ctx.ellipse(hand.x, hand.y - hand.r + 4, g.bw * 0.3, 6, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          });
+
           // Center boxes (held / flying / falling), with a catch squash.
           var squashY = 1 - G.squash * 0.08;
           centers.forEach(function (c) {
@@ -1985,6 +2936,8 @@
             drawBox(c.x, c.y, g.bw, g.bh, c.angle, 1, warp);
             ctx.restore();
           });
+
+          drawWind(now, pal);
 
           for (var pi = 0; pi < particles.length; pi++) {
             var pt = particles[pi];
@@ -2006,6 +2959,7 @@
             ctx.fillText(f.text, f.x, f.y);
             ctx.restore();
           }
+          drawApology(now, pal);
           drawDragHint(now, pal);
         }
 
