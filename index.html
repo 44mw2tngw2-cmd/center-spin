@@ -63,6 +63,12 @@
       .hud-label { font-size: 11px; font-weight: 700; letter-spacing: 0.14em; color: var(--sub); }
       .score-value { font-size: 30px; font-weight: 900; line-height: 1.05; font-variant-numeric: tabular-nums; }
       .stats { font-size: 11.5px; color: var(--sub); font-variant-numeric: tabular-nums; margin-top: 2px; white-space: nowrap; }
+      /* Longest stall, kept apart from the score. While the current
+         stall is the record holder the number turns gold and climbs
+         live; it settles back to ink once the stall ends. */
+      .stall-best { font-size: 11.5px; font-weight: 700; color: var(--sub); font-variant-numeric: tabular-nums; margin-top: 1px; white-space: nowrap; }
+      .stall-best strong { font-size: 13.5px; font-weight: 900; color: var(--ink); }
+      .stall-best.live strong { color: var(--gold); }
       .combo-box { text-align: center; min-width: 92px; }
       .combo-value {
         font-size: 34px; font-weight: 900; line-height: 1.05; color: var(--accent);
@@ -204,6 +210,7 @@
           <div class="hud-label">SCORE</div>
           <div class="score-value" id="score">0</div>
           <div class="stats" id="stats">Perfect 0 ・ Good 0 ・ Miss 0</div>
+          <div class="stall-best" id="stallBest">ストール最高 <strong id="stallBestVal">0.0秒</strong></div>
         </div>
         <div class="combo-box">
           <div class="hud-label">COMBO</div>
@@ -247,6 +254,8 @@
         var statsEl = document.getElementById("stats");
         var comboEl = document.getElementById("combo");
         var bestEl = document.getElementById("best");
+        var stallBestEl = document.getElementById("stallBest");
+        var stallBestValEl = document.getElementById("stallBestVal");
         var judgmentEl = document.getElementById("judgment");
         var promptEl = document.getElementById("prompt");
         var hintEl = document.getElementById("hintPill");
@@ -330,6 +339,8 @@
         var G = {
           state: "ready", // ready | flying | squeezing | caught | missed
           score: 0, combo: 0, best: 0,
+          stallBest: 0, // longest single stall this session, ms
+          stallBestLive: false, // the stall running now is that record
           counts: { perfect: 0, good: 0, miss: 0 },
           stateT: 0, cycleStart: 0,
           strength: { "-1": 0, "1": 0 },
@@ -558,11 +569,21 @@
           void judgmentEl.offsetWidth;
           judgmentEl.classList.add("show");
         }
+        var stallBestShown = null;
+        function renderStallBest() {
+          var text = (G.stallBest / 1000).toFixed(1) + "秒";
+          if (text !== stallBestShown) {
+            stallBestShown = text;
+            stallBestValEl.textContent = text;
+          }
+          stallBestEl.classList.toggle("live", G.stallBestLive);
+        }
         function updateHud(popCombo) {
           scoreEl.textContent = G.score.toLocaleString("ja-JP");
           statsEl.textContent = "Perfect " + G.counts.perfect + " ・ Good " + G.counts.good + " ・ Miss " + G.counts.miss;
           comboEl.innerHTML = G.combo + "<small>回</small>";
           bestEl.textContent = G.best;
+          renderStallBest();
           if (popCombo && G.combo > 0) {
             comboEl.classList.remove("pop"); void comboEl.offsetWidth; comboEl.classList.add("pop");
           }
@@ -1344,13 +1365,18 @@
         // wedged between the end boxes, kept bouncing, ...). Either way
         // it pays out every 10 continuous seconds, so it cannot be
         // held forever for free: while a box is stalling, hazards arrive
-        // on a shrinking interval and grow stronger with each 10-second
-        // tick survived. Wind gusts push the box sideways (telegraphed
-        // before they hit); other people's props roll in along the floor
-        // and knock the performer's feet, shifting both arms and forcing
-        // a posture change. Wind and props alternate in shuffled pairs,
-        // and the five prop kinds cycle in shuffled order, so a long
-        // stall meets all of them.
+        // on a shrinking interval and grow markedly stronger with each
+        // 10-second tick survived — the interval roughly halves by
+        // 20 seconds and bottoms out near 30, gusts warn for less time
+        // but blow harder and longer, props roll in faster and knock
+        // the posture further, and from 20 seconds a hazard increasingly
+        // brings the other kind along with it, so wind and a rolling
+        // prop hit at once. Wind gusts push the box sideways
+        // (telegraphed before they hit); other people's props roll in
+        // along the floor and knock the performer's feet, shifting both
+        // arms and forcing a posture change. Wind and props alternate in
+        // shuffled pairs, and the five prop kinds cycle in shuffled
+        // order, so a long stall meets all of them.
         var STALL_TICK_MS = 10000;
         var FLOAT_STALL_MS = 3000; // floating this long = stall, balance or not
         function stallTickPoints(tick) { return 300 + (tick - 1) * 100; }
@@ -1425,16 +1451,26 @@
         // resolves (a normal throw is back in about a second and a half,
         // so only a box being kept up somehow reaches 3 seconds), and
         // the stall clock runs while the box is balancing or judged a
-        // floating stall, paying out every 10 seconds either way.
+        // floating stall, paying out every 10 seconds either way. The
+        // longest stall is recorded as it runs, not when it ends, so
+        // every way a stall can finish (toss, tip, pinch, drop) keeps
+        // the record it reached; while the running stall holds the
+        // record, the HUD number climbs live in gold.
         function updateStallClocks(now, dtMs) {
-          if (mode !== "lr" || G.state !== "flying") return;
+          if (mode !== "lr" || G.state !== "flying") {
+            if (G.stallBestLive) { G.stallBestLive = false; renderStallBest(); }
+            return;
+          }
           var g = geom();
+          var recordRunning = false;
           centers.forEach(function (c) {
             if (c.state !== "flying") return;
             c.airTime += dtMs;
             if (!c.floatStall && c.airTime >= FLOAT_STALL_MS) activateFloatStall(c, now);
             if (!c.balance && !c.floatStall) return;
             c.stallTime += dtMs;
+            if (c.stallTime > G.stallBest) G.stallBest = c.stallTime;
+            if (c.stallTime >= G.stallBest) recordRunning = true;
             while (c.stallTime >= (c.stallTicks + 1) * STALL_TICK_MS) {
               c.stallTicks += 1;
               var pts = stallTickPoints(c.stallTicks);
@@ -1451,6 +1487,8 @@
               updateHud(false);
             }
           });
+          G.stallBestLive = recordRunning;
+          renderStallBest();
         }
         function stallLevel() { return Math.floor(stallElapsed() / STALL_TICK_MS); }
         function showHazardChip(text, now, durMs) {
@@ -1469,26 +1507,37 @@
           lastApology = text;
           apology = { text: text, side: side, t0: now, durMs: durMs };
           // The shout replaces the warning chip, so clear any chip
-          // still up; the live region keeps the warning for screen
-          // readers, which cannot see the canvas lettering.
-          hazardChip.classList.remove("on");
-          hazardChipUntil = 0;
+          // still up — unless a gust is also on its way, whose chip is
+          // the only written warning for it. The live region keeps the
+          // warning for screen readers, which cannot see the canvas
+          // lettering.
+          if (!wind) {
+            hazardChip.classList.remove("on");
+            hazardChipUntil = 0;
+          }
           apologyLive.textContent = text + " 足元に" + propName + "が転がってくる";
         }
         function startWind(now) {
           var dir = Math.random() < 0.5 ? -1 : 1;
+          var level = stallLevel();
           var streaks = [];
-          for (var i = 0; i < 16; i++) {
+          // More and longer streaks as the stall lengthens, so the
+          // strengthening gust reads at a glance before it lands.
+          var streakCount = 16 + Math.min(level, 6) * 4;
+          for (var i = 0; i < streakCount; i++) {
             streaks.push({
               y: 0.06 + Math.random() * 0.72,
-              speed: 0.75 + Math.random() * 0.8,
-              len: 55 + Math.random() * 95,
+              speed: 0.75 + Math.random() * 0.8 + Math.min(level, 6) * 0.07,
+              len: 55 + Math.random() * 95 + Math.min(level, 6) * 9,
               phase: Math.random()
             });
           }
           wind = {
-            dir: dir, t0: now, warnMs: 950, gustMs: 1550,
-            level: stallLevel(), sounded: false, streaks: streaks
+            dir: dir, t0: now,
+            // Less warning, longer gust, every 10 seconds survived.
+            warnMs: Math.max(520, 950 - level * 95),
+            gustMs: 1550 + Math.min(level, 6) * 200,
+            level: level, sounded: false, streaks: streaks
           };
           showHazardChip(dir > 0 ? "風が吹く！ →" : "← 風が吹く！", now, wind.warnMs + wind.gustMs);
           tone(dir > 0 ? 240 : 420, dir > 0 ? 420 : 240, 0.35, "sine", 0.03, 0);
@@ -1504,7 +1553,7 @@
           var def = PROP_DEFS[kind];
           var dir = Math.random() < 0.5 ? 1 : -1; // travel direction
           var g = geom();
-          var travelMs = Math.max(1050, def.travelMs - stallLevel() * 90);
+          var travelMs = Math.max(760, def.travelMs - stallLevel() * 175);
           var dist = W / 2 + 46 - g.bw * 0.55;
           var speed = dist / travelMs;
           rollingProps.push({
@@ -1526,8 +1575,19 @@
           }
           var kind = hazardBag.pop();
           lastHazardKind = kind;
-          if (kind === "wind" && !wind) startWind(now);
+          var actual = kind === "wind" && !wind ? "wind" : "prop";
+          if (actual === "wind") startWind(now);
           else spawnProp(now);
+          // From 20 seconds in, a hazard increasingly brings the other
+          // kind with it — 20% at 20 seconds, 40% at 30, up to 70% —
+          // so a long stall is spent fighting wind and feet at once.
+          // Both telegraphs still show: the apology shout for the prop
+          // and the chip plus streaks for the gust.
+          var level = stallLevel();
+          if (level >= 2 && Math.random() < Math.min(0.7, (level - 1) * 0.2)) {
+            if (actual === "wind") spawnProp(now);
+            else if (!wind) startWind(now);
+          }
         }
         // A prop reaches the feet: the whole posture shifts — both arm
         // targets (and the finger mapping behind them) are knocked
@@ -1538,8 +1598,8 @@
           var g = geom();
           var level = stallLevel();
           var knock = PROP_DEFS[prop.kind].knock;
-          var shift = clamp(W * 0.026, 11, 22) * (1 + Math.min(level, 4) * 0.08) * knock;
-          var dip = 7 * knock;
+          var shift = clamp(W * 0.026, 11, 22) * (1 + Math.min(level, 6) * 0.16) * knock;
+          var dip = (7 + Math.min(level, 6) * 1.6) * knock;
           arms.forEach(function (arm) {
             arm.tx += dir * shift;
             arm.ty += dip;
@@ -1551,14 +1611,14 @@
           });
           centers.forEach(function (c) {
             if (c.balance) {
-              c.balance.w += dir * (0.00021 + Math.min(level, 4) * 0.00003) * knock;
-              c.balance.vd += dir * 0.025 * knock;
+              c.balance.w += dir * (0.00021 + Math.min(level, 6) * 0.00006) * knock;
+              c.balance.vd += dir * (0.025 + Math.min(level, 6) * 0.008) * knock;
             } else if (c.floatStall && c.state === "flying") {
               // Merely floating: the stumble knocks the box itself, so
               // resting or wedging it somewhere is not a safe perch.
-              c.vx += dir * (0.055 + Math.min(level, 4) * 0.012) * knock;
+              c.vx += dir * (0.055 + Math.min(level, 6) * 0.02) * knock;
               c.vy -= 0.018;
-              c.angVel += dir * (0.00035 + Math.min(level, 4) * 0.00005) * knock;
+              c.angVel += dir * (0.00035 + Math.min(level, 6) * 0.00009) * knock;
             }
           });
           body.stumbleDir = dir;
@@ -1589,10 +1649,10 @@
               }
               var gp = (wt - wind.warnMs) / wind.gustMs;
               var env = Math.pow(Math.sin(gp * Math.PI), 0.7);
-              var lv = Math.min(wind.level, 5);
+              var lv = Math.min(wind.level, 7);
               windForce.dir = wind.dir;
-              windForce.alpha = (1.35 + lv * 0.55) * 1e-6 * env;
-              windForce.vd = (0.7 + lv * 0.28) * 1e-4 * env;
+              windForce.alpha = (1.35 + lv * 0.75) * 1e-6 * env;
+              windForce.vd = (0.7 + lv * 0.42) * 1e-4 * env;
             } else if (wt >= wind.warnMs + wind.gustMs) {
               wind = null;
             }
@@ -1639,8 +1699,11 @@
             hazardTimer -= dtMs;
             if (hazardTimer <= 0) {
               triggerHazard(now);
-              hazardTimer = clamp(5200 - stallElapsed() * 0.055, 2800, 5200) +
-                Math.random() * 700;
+              // The gap closes fast: about 5.2s at the start, 4.1s at
+              // 10 seconds, 3.0s at 20, and under 2s from 30 on, where
+              // hazards start overlapping each other.
+              hazardTimer = clamp(5200 - stallElapsed() * 0.11, 1600, 5200) +
+                Math.random() * 500;
             }
           } else {
             hazardTimer = null;
