@@ -675,7 +675,7 @@
         // outward velocity is kept, gravity is the only force, and it
         // never drifts back toward the middle on its own. opts carries
         // the 綺麗なガラス overrides: liftScale (the pivot-side box
-        // rises far lower), turns (half a turn less than the high box),
+        // rises far lower), turns (far fewer than the high box's),
         // dirBase (both boxes turn the way the tilting row throws
         // them, instead of mirroring each other) and swap (the box
         // crosses to the other center slot instead of drifting out).
@@ -800,8 +800,8 @@
         // ---------- 綺麗なガラス (LR mode) ----------
         // One hand stays as the pivot while the other lifts, so the row
         // tilts instead of rising level: the lift-side center flies
-        // high, the pivot-side center only hops up low, turning half a
-        // turn less. Both always turn the way the tilting row throws
+        // high, the pivot-side center only hops up low and turns less
+        // than the high one. Both always turn the way the tilting row throws
         // them — the raised hand decides the direction, and unlike a
         // center spin it never comes out reversed. The pair also trade
         // places in the air: the low box crosses to the lift-side slot
@@ -814,7 +814,27 @@
         var GLASS_BONUS = 250;
         function glassTurns(strength) {
           var high = spinTurns(clamp(strength, 0.18, STRENGTH_MAX));
-          return { high: high, low: high >= 1 ? high - 0.5 : high };
+          // Spin takes on the pivot-side box less than on the high
+          // one: it only hops up off the tilting row, and its flight
+          // is barely half as long, so matching the high box's turn
+          // count would spin it far faster. Half a turn less than
+          // the high box still spun faster than it; gaining turns
+          // at half the high box's rate (high 1 turn -> low 0,
+          // 1.5 -> 0.5, 2 -> 0.5, 2.5 -> 1) turned out to resist
+          // too much. This mapping sits midway between the two:
+          // high 1 -> low 0.5, 1.5 -> 0.5, 2 -> 1, 2.5 -> 1.5,
+          // gaining turns at three-quarters of the high box's rate
+          // overall. It still lands on a half-turn multiple whenever
+          // the high box does, so a sweet-spot throw leaves both
+          // boxes pinchable; between sweet spots it interpolates.
+          var low;
+          if (high <= 0.5) low = 0;
+          else if (high <= 1) low = high - 0.5;
+          else if (high <= 1.5) low = 0.5;
+          else if (high <= 2.5) low = high - 1;
+          else if (high <= 3) low = 1.5;
+          else low = 1.5 + (high - 3) * 0.75;
+          return { high: high, low: low };
         }
         function launchGlass(liftSide, strength, now, outwardVel) {
           if (mode !== "lr" || G.glass) return false;
@@ -2258,6 +2278,13 @@
             exitBalance(c, now, "tip");
           }
         }
+        // The low box of a 綺麗なガラス in progress: launched from
+        // the pivot side, crossing to the lift side. Its side label
+        // only changes when the glass completes, so this identifies
+        // it for the whole flight.
+        function isGlassLow(c) {
+          return !!G.glass && c.side === G.glass.pivotSide;
+        }
         // Rectangle (center box) against circle (hand). A flat face
         // landing on the hand with manageable spin settles into the
         // balance state above; anything else is a plain rigid contact
@@ -2266,13 +2293,21 @@
         function resolveHandContact(c, arm, now, h) {
           // Hands may cross under a rising box to get into position;
           // contact begins as the box comes back down onto the hand.
+          // This rising exemption is also what lets a glass throw
+          // leave the row: while the low box is still shooting up
+          // out of the pinch it does not clip the hands it left.
           if (c.vy < -0.12) return false;
           // During the first stage of 綺麗なガラス the hands travel
           // in under the still-airborne high box to pinch the low one
           // where it crossed to; a palm must not clip the high box's
           // corner on the way through. (Once the low box is pinched, landing
           // the high box on a hand and stalling it works as usual.)
-          if (G.glass && G.glass.phase === "low") return false;
+          // The low box itself is exempt only while rising, above:
+          // once it is airborne and coming back down it collides as
+          // the full rectangle it is, exactly like a center-spin box,
+          // so it knocks on a palm left in its path instead of
+          // passing through it.
+          if (G.glass && G.glass.phase === "low" && !isGlassLow(c)) return false;
           var g = geom();
           var hx = g.bw / 2, hy = g.bh / 2;
           var hand = handCollider(arm);
@@ -2362,10 +2397,15 @@
         // is never disturbed.
         function resolveEndTopContact(c, arm, now, h) {
           if (c.vy < -0.12) return false;
-          // 綺麗なガラス boxes cross between the end boxes; their
-          // corners sweep over the end boxes' top edges as they
-          // rotate, which must not catch and stall the fall.
-          if (G.glass) return false;
+          // The high box of a 綺麗なガラス crosses between the end
+          // boxes; its corners sweep over the end boxes' top edges
+          // as it rotates, which must not catch and stall the fall.
+          // The low box gets no such exemption once it is airborne:
+          // past the rising exemption above, its corners knock and
+          // scrape on an end box's top face like any other box, so
+          // the hands have to travel in after it has crossed clear
+          // (or accept the knock) instead of passing through it.
+          if (G.glass && !isGlassLow(c)) return false;
           var g = geom();
           var hx = g.bw / 2, hy = g.bh / 2;
           var topY = arm.y - hy;
