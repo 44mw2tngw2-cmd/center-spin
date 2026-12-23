@@ -353,7 +353,8 @@
           hintDone: 0, // throws finished; hints show only while this is < 3
           dragHintDone: 0, // both-mode throws finished; the drag finger shows while < 3
           throwActive: false, // a throw has left the hands and not yet resolved
-          variant: 0 // per-throw spin variant, shared by both centers
+          variant: 0, // per-throw spin variant, shared by both centers
+          glass: null // 綺麗なガラス in progress: {liftSide, pivotSide, phase, ...}
         };
         // Body / knees: crouch 1 = deep squat, 0 = standing, negative = extended up.
         // chase is the both-hands-mode body offset while the boxes are in
@@ -533,7 +534,10 @@
                 mode === "lr" ? "左右の指で腕を動かして、同時に上に振り上げる" :
                 "上にスワイプで投げる";
             } else if (G.state === "flying") {
-              if (centers.some(function (c) { return c.balance; })) {
+              if (G.glass) {
+                text = G.glass.phase === "low" ? "低い方を先に挟む" :
+                  "開いて、落ちてくる箱を挟み込む";
+              } else if (centers.some(function (c) { return c.balance; })) {
                 text = "手を箱の真下へ動かして傾きを直す";
               } else if (centers.some(function (c) { return c.floatStall; })) {
                 text = "ストール判定！ 風と足元に注意";
@@ -602,13 +606,18 @@
             return;
           }
           var parts = [];
-          centers.forEach(function (c) {
-            if (c.state !== "flying") return;
+          // Label by where each box is now, not where it launched from:
+          // a glass throw crosses the pair, so the labels trade places
+          // along with the boxes.
+          var flyingOrdered = flyingCenters().sort(function (a, b) { return a.x - b.x; });
+          flyingOrdered.forEach(function (c, i) {
             if (mode === "both" && c.side > 0) return; // both sides spin together
             var err = angleErrorDeg(c);
             var mark = err <= 18 ? " ◎" : err <= 40 ? " ○" : "";
-            parts.push((mode === "lr" ? (c.side < 0 ? "左" : "右") : "") +
-              formatTurns(actualTurns(c)) + mark);
+            var label = mode !== "lr" ? "" :
+              flyingOrdered.length >= 2 ? (i === 0 ? "左" : "右") :
+              (c.side < 0 ? "左" : "右");
+            parts.push(label + formatTurns(actualTurns(c)) + mark);
           });
           if (parts.length) {
             var text = parts.join(" ・ ");
@@ -664,15 +673,21 @@
         }
         // Launch one center box. From here it is a plain projectile:
         // outward velocity is kept, gravity is the only force, and it
-        // never drifts back toward the middle on its own.
-        function launchCenter(side, strength, now, outwardVel) {
+        // never drifts back toward the middle on its own. opts carries
+        // the 綺麗なガラス overrides: liftScale (the pivot-side box
+        // rises far lower), turns (half a turn less than the high box),
+        // dirBase (both boxes turn the way the tilting row throws
+        // them, instead of mirroring each other) and swap (the box
+        // crosses to the other center slot instead of drifting out).
+        function launchCenter(side, strength, now, outwardVel, opts) {
           var c = centerOf(side);
           if (c.state !== "held") return false;
           if (G.state !== "ready" && G.state !== "flying" && G.state !== "caught") return false;
           // Too late to rescue a one-sided throw: the center left behind
           // has already lost its support, so this side cannot join in.
+          // (A glass conversion launches the low box on purpose, late.)
           if (mode === "lr" && G.state === "flying" && G.soloThrowAt &&
-              now - G.soloThrowAt > SOLO_GRACE_MS) {
+              now - G.soloThrowAt > SOLO_GRACE_MS && !(opts && opts.glass)) {
             startMiss("solo", now);
             return false;
           }
@@ -680,7 +695,7 @@
           var s = clamp(strength, 0.18, STRENGTH_MAX);
           var pos = heldCenterPos(c);
           c.x = pos.x; c.y = pos.y;
-          var lift = liftForStrength(s);
+          var lift = liftForStrength(s) * (opts && opts.liftScale ? opts.liftScale : 1);
           // However high the hands already are when the throw lets go,
           // keep the apex on stage (near the top, never past it).
           lift = Math.min(lift, Math.max(H * 0.18, pos.y - Math.max(g.bh * 0.65, H * 0.05)));
@@ -695,33 +710,63 @@
           var catchTime = catchDisc > 0
             ? Math.max(returnTime * 0.5, (-c.vy + Math.sqrt(catchDisc)) / grav)
             : returnTime;
-          // Outward drift: stronger throws separate a little further, but
-          // only about half as much as before — the two centers stay close
-          // (no force pulls them back; they just drift apart slowly).
-          var extra = g.bw * (0.20 + 0.28 * Math.min(s, 1)) + clamp(outwardVel || 0, 0, 1.2) * 7;
-          var maxCenterOffset = W / 2 - g.bw * 1.5 - 12;
-          var maxExtra = Math.max(10, maxCenterOffset - Math.abs(c.x - g.cx));
-          extra = Math.min(extra, maxExtra);
-          c.vx = side * (extra / catchTime);
+          if (opts && opts.swap) {
+            // 綺麗なガラス: the two centers cross in the air and trade
+            // places — the high box travels toward the pivot side, the
+            // low box toward the lift side, each arriving over the
+            // other box's slot as it falls to the catch line. Their
+            // heights differ enough that they pass clear of each other.
+            c.vx = (rowPos(-side).x - c.x) / catchTime;
+          } else {
+            // Outward drift: stronger throws separate a little further,
+            // but only about half as much as before — the two centers
+            // stay close (no force pulls them back; they just drift
+            // apart slowly).
+            var extra = g.bw * (0.20 + 0.28 * Math.min(s, 1)) + clamp(outwardVel || 0, 0, 1.2) * 7;
+            var maxCenterOffset = W / 2 - g.bw * 1.5 - 12;
+            var maxExtra = Math.max(10, maxCenterOffset - Math.abs(c.x - g.cx));
+            extra = Math.min(extra, maxExtra);
+            c.vx = side * (extra / catchTime);
+          }
           // Angular velocity comes from the throw strength (which carries
           // the flick's acceleration and knee load), not snapped to a
           // half-turn: only near a sweet-spot strength does the box come
           // back with its short edge to the pinch.
-          var turns = spinTurns(s);
+          var turns = opts && opts.turns != null ? opts.turns : spinTurns(s);
           G.turns[String(side)] = turns;
           G.strength[String(side)] = s;
           // Roll the spin variant once per throw: the first center to
           // leave decides it, and the other center launched in the same
           // cycle (staggered in LR mode) shares it. Variants never stack.
+          // 綺麗なガラス is the exception: it always turns the way the
+          // raised hand tilts the row (right hand up -> counterclockwise,
+          // left hand up -> clockwise), so the reverse-spin variant a
+          // center spin may roll never applies to it. A solo first
+          // launch whose other hand is not on its way up may still
+          // become glass once the grace runs out (checkSoloThrow), so
+          // it leaves turning the glass way from the start; if the
+          // other side does join in time, that simply reads as a
+          // reverse center spin, which is a legitimate throw either way.
           var firstLaunch = flyingCenters().length === 0;
+          var glassLaunch = !!(opts && opts.glass);
+          var mayBecomeGlass = !glassLaunch && mode === "lr" && firstLaunch &&
+            centerOf(-side).state === "held" && armOf(-side).vy > -0.15;
           if (firstLaunch) {
-            var roll = Math.random();
-            G.variant = roll < 0.05 ? 2 : roll < 0.30 ? 1 : 0;
+            if (mayBecomeGlass) {
+              G.variant = 1; // direction marker only; see above
+            } else {
+              var roll = Math.random();
+              G.variant = roll < 0.05 ? 2 : roll < 0.30 && !glassLaunch ? 1 : 0;
+            }
+          } else if (glassLaunch && G.variant === 1) {
+            G.variant = 0;
           }
           c.variant = G.variant;
           c.angle = 0;
-          // Normally left CCW / right CW; variant 1 flips both directions.
-          var dir = G.variant === 1 ? -side : side;
+          // Normally left CCW / right CW; variant 1 flips both
+          // directions. A glass launch keeps its dirBase as given.
+          var dirBase = opts && opts.dirBase != null ? opts.dirBase : side;
+          var dir = !glassLaunch && G.variant === 1 ? -dirBase : dirBase;
           c.angVel = dir * turns * Math.PI * 2 / catchTime;
           c.launchedAt = now;
           c.balance = null; c.floatStall = false; c.airTime = 0;
@@ -741,14 +786,265 @@
           body.chaseTarget = 0; body.chaseBase = 0;
           body.extendUntil = now + 200; // knees extend through the throw
           updateTurnChip();
-          tone(300 + s * 160, 720 + s * 260, 0.2, "sine", 0.05, 0);
-          if (mode === "lr") {
+          var toneScale = opts && opts.low ? 0.72 : 1;
+          tone((300 + s * 160) * toneScale, (720 + s * 260) * toneScale, 0.2, "sine", 0.05, 0);
+          if (opts && opts.glass) {
+            // The glass caller sets the prompt for the two-stage catch.
+          } else if (mode === "lr") {
             setPrompt(flyingCenters().length >= 2 ? "外で迎えて、光る向きで閉じる" : "もう片方もすぐ振り上げる！");
           } else {
             setPrompt("タップで挟む・上下ドラッグで追う");
           }
           return true;
         }
+        // ---------- 綺麗なガラス (LR mode) ----------
+        // One hand stays as the pivot while the other lifts, so the row
+        // tilts instead of rising level: the lift-side center flies
+        // high, the pivot-side center only hops up low, turning half a
+        // turn less. Both always turn the way the tilting row throws
+        // them — the raised hand decides the direction, and unlike a
+        // center spin it never comes out reversed. The pair also trade
+        // places in the air: the low box crosses to the lift-side slot
+        // and the high box to the pivot-side slot, so the two centers
+        // end up swapped. The catch is two-stage: pinch the low box
+        // between the end boxes first, then briefly open the hands to
+        // let the high box drop into its slot and pinch it in. Opening
+        // too wide for too long drops the low box; not opening in time
+        // leaves the high box nowhere to land.
+        var GLASS_BONUS = 250;
+        function glassTurns(strength) {
+          var high = spinTurns(clamp(strength, 0.18, STRENGTH_MAX));
+          return { high: high, low: high >= 1 ? high - 0.5 : high };
+        }
+        function launchGlass(liftSide, strength, now, outwardVel) {
+          if (mode !== "lr" || G.glass) return false;
+          if (centerOf(-1).state !== "held" || centerOf(1).state !== "held") return false;
+          var turns = glassTurns(strength);
+          G.glass = {
+            liftSide: liftSide, pivotSide: -liftSide, phase: "low",
+            lowKind: null, lowTurns: 0, opened: false, openPeak: 0, openTooWideSince: 0
+          };
+          var okHigh = launchCenter(liftSide, strength, now, outwardVel,
+            { glass: true, turns: turns.high, dirBase: -liftSide, swap: true });
+          var okLow = okHigh && launchCenter(-liftSide, strength, now, 0.08,
+            { glass: true, low: true, liftScale: 0.34, turns: turns.low, dirBase: -liftSide, swap: true });
+          if (!okLow) { G.glass = null; return false; }
+          G.soloThrowAt = 0;
+          setPrompt("低い方を先に挟む");
+          return true;
+        }
+        // The pivot hand is being held still on purpose: its finger is
+        // down, barely moving, and the arm has not risen. A center-spin
+        // flick has the other finger sweeping up, so it never reads as
+        // a pivot; a finger parked at the bottom of its dip while the
+        // other side flicks alone is a pivot whether it meant to be
+        // or not (that throw was too staggered to be a center spin).
+        function isPivotHeld(liftSide, now) {
+          var pivotArm = armOf(-liftSide);
+          if (pivotArm.pointerId === null) return false;
+          var track = pointers[pivotArm.pointerId];
+          if (!track || now - track.startT < 100) return false;
+          var g = geom();
+          if (pivotArm.y < homePos(-liftSide).y - g.bh * 0.35) return false;
+          if (pivotArm.vy < -0.15) return false;
+          var minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+          track.points.forEach(function (pt) {
+            if (pt.t < now - 110) return;
+            minX = Math.min(minX, pt.x); maxX = Math.max(maxX, pt.x);
+            minY = Math.min(minY, pt.y); maxY = Math.max(maxY, pt.y);
+          });
+          return maxX - minX < 16 && maxY - minY < 16;
+        }
+        function innerGap() {
+          var g = geom();
+          return (armOf(1).x - g.bw / 2) - (armOf(-1).x + g.bw / 2);
+        }
+        // Where the pinched low box sits: it has crossed to the
+        // lift-side slot, so it stays stuck to the lift hand's end
+        // box (right hand up: the pair that stays together while the
+        // hands open is on the right; left hand up: on the left).
+        // Opening that hand carries the pair outward and makes room
+        // on the pivot side, where the high box's slot is, one box
+        // over from the low box.
+        function glassLowSlotX() {
+          var g = geom();
+          var liftArm = armOf(G.glass.liftSide);
+          return liftArm.x - G.glass.liftSide * (g.bw + g.gap);
+        }
+        function glassHighSlotX() {
+          var g = geom();
+          return glassLowSlotX() + G.glass.pivotSide * (g.bw + g.gap);
+        }
+        function pinchGlassLow(positionKind, now, viaTap) {
+          var g = geom();
+          var low = centerOf(G.glass.pivotSide);
+          var err = angleErrorDeg(low);
+          if (err > 40) { startMiss("slip", now); return false; }
+          G.glass.lowKind = positionKind === "perfect" && err <= 18 ? "perfect" : "good";
+          G.glass.lowTurns = actualTurns(low);
+          G.glass.phase = "insert";
+          G.glass.opened = false;
+          G.glass.openPeak = 0;
+          G.glass.openTooWideSince = 0;
+          low.state = "pinched";
+          low.vx = 0; low.vy = 0; low.angVel = 0;
+          low.balance = null; low.floatStall = false;
+          if (viaTap) {
+            // The tap assist settles the lift-side end box against the
+            // low box it crossed to; the player still has to open that
+            // hand (carrying the pair) and pinch the high box in.
+            var liftArm = armOf(G.glass.liftSide);
+            liftArm.tx = low.x + G.glass.liftSide * (g.bw + g.gap);
+            liftArm.ty = low.y;
+            clampArmTarget(liftArm);
+          }
+          burst(low.x, low.y, ["#2dd4bf", "#ffffff"], 8, 0.2);
+          tone(540, 400, 0.1, "triangle", 0.08, 0);
+          setPrompt("開いて、落ちてくる箱を挟み込む");
+          return true;
+        }
+        function completeGlass(positionKind, now) {
+          var g = geom();
+          var glass = G.glass;
+          var low = centerOf(glass.pivotSide);
+          var high = centerOf(glass.liftSide);
+          var err = angleErrorDeg(high);
+          if (err > 40) { startMiss("slip", now); return false; }
+          resolveHintThrow();
+          var kind = positionKind === "perfect" && glass.lowKind === "perfect" && err <= 18
+            ? "perfect" : "good";
+          G.combo += 1;
+          if (G.combo > G.best) G.best = G.combo;
+          var bonusScale = high.variant === 2 || low.variant === 2 ? 3 : 1;
+          var avgTurns = (glass.lowTurns + actualTurns(high)) / 2;
+          var turnBonus = Math.round(avgTurns * 120 * bonusScale);
+          var base = kind === "perfect" ? 300 : 100;
+          var pts = base + (G.combo - 1) * 10 + turnBonus + GLASS_BONUS;
+          G.score += pts;
+          G.counts[kind] += 1;
+          centers.forEach(function (c) { c.balance = null; c.floatStall = false; });
+          G.state = "squeezing";
+          G.stateT = now;
+          G.squash = 1;
+          body.absorbUntil = now + 260;
+          turnChip.classList.remove("on");
+          var cy = catchY();
+          var lowMeet = { x: glassLowSlotX(), y: clamp(low.y, cy - g.bh, cy + g.bh) };
+          var highMeet = {
+            x: glassHighSlotX(),
+            y: clamp(high.y, cy - g.bh * 1.2, cy + g.bh * 0.4)
+          };
+          // The centers have traded places, and they stay traded: each
+          // box takes the label of the slot it landed in (low box to
+          // the lift side, high box to the pivot side), so the squeeze
+          // settles them into their new slots instead of sliding them
+          // back, and the next throw starts from the swapped row.
+          low.side = glass.liftSide;
+          high.side = glass.pivotSide;
+          centers.sort(function (a, b) { return a.side - b.side; });
+          var armsFrom = {}, armsCatch = {}, centersFrom = {}, centersCatch = {};
+          var angleFrom = {}, angleTo = {};
+          arms.forEach(function (arm) {
+            armsFrom[arm.side] = { x: arm.x, y: arm.y };
+            // The lift hand's end box meets the low box it carried;
+            // the pivot hand's meets the high box.
+            var meet = arm.side === glass.liftSide ? lowMeet : highMeet;
+            armsCatch[arm.side] = {
+              x: meet.x + arm.side * (g.bw + g.gap),
+              y: meet.y
+            };
+          });
+          centers.forEach(function (c) {
+            centersFrom[c.side] = { x: c.x, y: c.y };
+            centersCatch[c.side] = c === low ? lowMeet : highMeet;
+            angleFrom[c.side] = c.angle;
+            angleTo[c.side] = Math.round(c.angle / Math.PI) * Math.PI;
+          });
+          G.squeeze = {
+            t0: now, dur: 300,
+            armsFrom: armsFrom, armsCatch: armsCatch,
+            centersFrom: centersFrom, centersCatch: centersCatch,
+            angleFrom: angleFrom, angleTo: angleTo
+          };
+          G.glass = null;
+          var sub = "綺麗なガラス +" + GLASS_BONUS + " ・ 回転ボーナス +" + turnBonus;
+          if (kind === "perfect") sub += " ・ ぴったり！";
+          showJudgment(kind, kind === "perfect" ? "Perfect!" : "Good", sub);
+          floaters.push({ x: g.cx, y: cy - g.bh * 1.15, text: "+" + pts, life: 0, ttl: 850, color: kind === "perfect" ? "#e8a100" : "#0d9488" });
+          var colors = kind === "perfect" ? ["#f5b301", "#ffd94d", "#f0564a", "#ffffff"] : ["#2dd4bf", "#ffffff"];
+          centers.forEach(function (c) { burst(c.x, c.y, colors, kind === "perfect" ? 20 : 10, 0.32); });
+          setPrompt("ナイス！ 沈んで次を振り上げる");
+          if (kind === "perfect") { tone(880, 880, 0.12, "sine", 0.07, 0); tone(1318, 1318, 0.2, "sine", 0.07, 0.09); }
+          else tone(540, 400, 0.1, "triangle", 0.08, 0);
+          tone(1046, 1046, 0.16, "sine", 0.05, 0.14);
+          updateHud(true);
+          return true;
+        }
+        // Manual two-stage catch. Stage one closes the end boxes onto
+        // the low box alone, over on the lift side it crossed to (the
+        // pivot-side end box travels in to where the high box's slot
+        // is); stage two opens the lift hand back up — the low box
+        // stays stuck to its end box and is carried outward — to make
+        // room on the pivot side, then closes again as the high box
+        // drops into its slot.
+        function checkGlassCatch(now) {
+          if (!G.glass || G.state !== "flying") return;
+          var g = geom();
+          var glass = G.glass;
+          var low = centerOf(glass.pivotSide);
+          var high = centerOf(glass.liftSide);
+          var gap = innerGap();
+          var closing = armOf(-1).vx - armOf(1).vx;
+          if (glass.phase === "low") {
+            if (low.state !== "flying" || low.balance || low.vy < -0.04) return;
+            var armY = (armOf(-1).y + armOf(1).y) / 2;
+            var leftInner = armOf(-1).x + g.bw / 2;
+            var rightInner = armOf(1).x - g.bw / 2;
+            if (Math.abs(low.y - armY) > g.bh * 0.95) return;
+            if (low.x < leftInner - g.bw * 0.35 || low.x > rightInner + g.bw * 0.35) return;
+            if (gap > g.bw + g.gap * 2 + 20) return;
+            if (closing <= 0.04 && gap > g.bw + g.gap * 2 + 6) return;
+            var perfectLow = Math.abs(low.y - catchY()) <= g.bh * 0.85 &&
+              gap <= g.bw + g.gap * 2 + 12 &&
+              Math.abs(low.x - glassLowSlotX()) <= g.bw * 0.35;
+            pinchGlassLow(perfectLow ? "perfect" : "good", now, false);
+            return;
+          }
+          // Insert phase: the low box is pinched, the high box is falling.
+          if (gap >= g.bw * 2 + g.gap - 20) glass.opened = true;
+          if (glass.opened) glass.openPeak = Math.max(glass.openPeak, gap);
+          if (gap > g.bw * 2 + g.gap * 3 + g.bw * 0.65) {
+            if (!glass.openTooWideSince) glass.openTooWideSince = now;
+            else if (now - glass.openTooWideSince > 220) {
+              startMiss("glassOpen", now);
+              return;
+            }
+          } else {
+            glass.openTooWideSince = 0;
+          }
+          if (high.state !== "flying" || high.balance) return;
+          var slotX = glassHighSlotX();
+          // Pinching in is a closing motion, but closing to pinch
+          // width a beat early and holding there also catches: the
+          // high box drops into a slot that is already its width.
+          var pinching = closing > 0.04 ||
+            (gap <= g.bw * 2 + g.gap + 14 && glass.openPeak - gap > 10);
+          if (glass.opened && high.vy > -0.04 &&
+              Math.abs(high.y - low.y) <= g.bh * 0.95 &&
+              Math.abs(high.x - slotX) <= g.bw * 0.5 &&
+              gap <= g.bw * 2 + g.gap + 20 && pinching) {
+            var perfectHigh = Math.abs(high.y - catchY()) <= g.bh * 0.85 &&
+              Math.abs(high.x - slotX) <= g.bw * 0.28 &&
+              gap <= g.bw * 2 + g.gap + 12;
+            completeGlass(perfectHigh ? "perfect" : "good", now);
+            return;
+          }
+          // The high box reached the row with nowhere to land.
+          if (high.vy > 0 && high.y > low.y + g.bh * 0.3 && gap < g.bw * 1.55) {
+            startMiss("glassNarrow", now);
+          }
+        }
+
         // A pinch attempt: position/timing grade comes from the caller,
         // orientation grade from the spin. The final grade is the worse
         // of the two; pinching a box that is more than 40 degrees off a
@@ -791,6 +1087,7 @@
           resolveHintThrow();
           var angleKind = worstErr <= 18 ? "perfect" : "good";
           var kind = positionKind === "perfect" && angleKind === "perfect" ? "perfect" : "good";
+          G.glass = null;
           G.combo += 1;
           if (G.combo > G.best) G.best = G.combo;
           // Variant 2 is far harder to land, so its spin bonus is tripled
@@ -861,8 +1158,17 @@
           G.holdOpenSince = 0;
           G.holdWarn = false;
           G.soloThrowAt = 0;
+          G.glass = null;
           centers.forEach(function (c) { c.floatStall = false; });
           centers.forEach(function (c) {
+            if (c.state === "pinched") {
+              // The low box was pinched between the end boxes when the
+              // glass fell apart; it drops with the rest.
+              c.state = "falling";
+              c.vx = c.side * 0.03;
+              c.vy = 0.02;
+              c.angVel = c.side * 0.0007;
+            }
             if (reason === "solo" && c.state === "held") {
               // Left behind by a one-sided throw: no pinch holds it up
               // any more, so it drops straight to the floor.
@@ -890,8 +1196,12 @@
             reason === "slip" ? "回転が合ってない… 滑って落ちた" :
             reason === "early" ? "早すぎて空を挟んだ…" :
             reason === "solo" ? "片方だけ飛んだ…" :
+            reason === "glassOpen" ? "開きすぎて下の箱が落ちた…" :
+            reason === "glassNarrow" ? "開くのが遅れて挟み込めなかった…" :
             reason === "opened" ? "手が開いて真ん中が落ちた…" : "迎えに行けず落とした…");
           setPrompt(reason === "slip" ? "短辺が合う向き（光る瞬間）で挟もう" :
+            reason === "glassOpen" ? "開くのは一瞬だけ" :
+            reason === "glassNarrow" ? "低い方を挟んだらすぐ開こう" :
             reason === "solo" ? "両腕そろえて振り上げよう" : "落とした… 構え直そう");
           if (reason === "slip") tone(720, 170, 0.24, "sine", 0.05, 0);
           tone(240, 110, 0.28, "sawtooth", 0.035, 0);
@@ -903,6 +1213,25 @@
           if (G.state !== "flying") return;
           if (centers.some(function (c) { return c.balance; })) {
             shakePrompt("手の上だ！ 振り上げてから挟もう");
+            return;
+          }
+          if (G.glass) {
+            // Tap assist for the glass: one tap pinches the low box,
+            // a second tap pinches the high box in. The opening between
+            // them is still the player's to make with the arms.
+            var gg = geom();
+            var gcy = catchY();
+            var target = G.glass.phase === "low"
+              ? centerOf(G.glass.pivotSide) : centerOf(G.glass.liftSide);
+            if (target.state !== "flying") return;
+            if (target.vy < -0.06 || target.y < gcy - gg.bh * 1.9) {
+              shakePrompt(G.glass.phase === "low"
+                ? "まだ早い… 低い方を迎えよう" : "開いて、落ちてくる箱を迎えよう");
+              return;
+            }
+            var gPerfect = Math.abs(target.y - gcy) < gg.bh * 0.85 && target.vy > 0;
+            if (G.glass.phase === "low") pinchGlassLow(gPerfect ? "perfect" : "good", now, true);
+            else completeGlass(gPerfect ? "perfect" : "good", now);
             return;
           }
           var g = geom();
@@ -932,6 +1261,7 @@
         // closing inward until the end boxes pinch them.
         function checkManualCatch(now) {
           if (mode !== "lr" || G.state !== "flying") return;
+          if (G.glass) { checkGlassCatch(now); return; }
           if (centers.some(function (c) { return c.balance; })) return;
           var g = geom();
           var flying = flyingCenters();
@@ -988,16 +1318,64 @@
         }
 
         // LR mode, one-sided throw: if the second center has not
-        // followed within the grace period, the one left behind drops
-        // and the throw that did leave just falls with it — Miss.
+        // followed within the grace period, what happens depends on the
+        // other hand. If it stayed put as a pivot, the throw becomes
+        // 綺麗なガラス: the held center hops up low after the high one
+        // (a beat late, so it still lands well before it). If the
+        // other hand was on its way up and simply too late, the center
+        // left behind drops — Miss, as before.
         function checkSoloThrow(now) {
-          if (mode !== "lr" || G.state !== "flying" || !G.soloThrowAt) return;
+          if (mode !== "lr" || G.state !== "flying" || !G.soloThrowAt || G.glass) return;
           if (now - G.soloThrowAt <= SOLO_GRACE_MS) return;
-          if (!centers.some(function (c) { return c.state === "held"; })) {
+          var held = centers.filter(function (c) { return c.state === "held"; })[0];
+          if (!held) {
             G.soloThrowAt = 0;
             return;
           }
-          startMiss("solo", now);
+          var pivotArm = armOf(held.side);
+          var g = geom();
+          var pivotStayed = pivotArm.y >= homePos(held.side).y - g.bh * 0.45 &&
+            pivotArm.vy > -0.18;
+          if (!pivotStayed) {
+            startMiss("solo", now);
+            return;
+          }
+          var liftSide = -held.side;
+          var strength = G.strength[String(liftSide)] || 0.75;
+          var turns = glassTurns(strength);
+          G.glass = {
+            liftSide: liftSide, pivotSide: held.side, phase: "low",
+            lowKind: null, lowTurns: 0, opened: false, openPeak: 0, openTooWideSince: 0
+          };
+          G.soloThrowAt = 0;
+          // It was a pivot throw all along: instead of drifting out
+          // like a center spin, the high box crosses to the pivot-side
+          // slot, timed to arrive there as it falls to the catch line.
+          var high = centerOf(liftSide);
+          var grav = gravity();
+          var disc = high.vy * high.vy + 2 * grav * (catchY() - high.y);
+          var remain = disc > 0 ? (-high.vy + Math.sqrt(disc)) / grav : 0;
+          if (remain > 80) {
+            high.vx = (rowPos(held.side).x - high.x) / remain;
+          }
+          // Glass always turns the way the raised hand tilts the row,
+          // the same direction launchGlass gives both boxes. The high
+          // box normally left turning that way already (see
+          // mayBecomeGlass in launchCenter); if the other hand was on
+          // its way up at launch and then stayed put after all, mirror
+          // its spin now so the direction still never swaps.
+          if (high.variant === 1) high.variant = 0;
+          if (Math.sign(high.angVel) !== -liftSide) {
+            high.angle = -high.angle;
+            high.angVel = -high.angVel;
+          }
+          if (launchCenter(held.side, strength, now, 0.08,
+              { glass: true, low: true, liftScale: 0.34, turns: turns.low, dirBase: -liftSide, swap: true })) {
+            setPrompt("低い方を先に挟む");
+          } else {
+            G.glass = null;
+            startMiss("solo", now);
+          }
         }
 
         // ---------- input ----------
@@ -1053,6 +1431,7 @@
           G.throwActive = false; // mode switch mid-throw: same hint throw, new wording
           G.variant = 0;
           G.squeeze = null;
+          G.glass = null;
           G.holdOpenSince = 0;
           G.holdWarn = false;
           G.soloThrowAt = 0;
@@ -1081,7 +1460,7 @@
           modeLrBtn.setAttribute("aria-pressed", mode === "lr" ? "true" : "false");
           if (mode === "lr") {
             modeHint.textContent = "左右の腕を別々に動かす";
-            stage.setAttribute("aria-label", "シガーボックスのセンタースピン。画面左半分のドラッグで左腕、右半分のドラッグで右腕を動かします。空中の箱を手の上に乗せてストールすることもでき、箱が3秒以上浮いたままになってもストールと判定されます。10秒保つごとに加点されますが、風や足元に転がってくる道具が妨害します。");
+            stage.setAttribute("aria-label", "シガーボックスのセンタースピン。画面左半分のドラッグで左腕、右半分のドラッグで右腕を動かします。片方の指を軸に押さえたままもう片方を振り上げると綺麗なガラスになり、真ん中の箱が左右で違う高さに上がって入れ替わります。低い方を先に挟み、上げた方の手を一瞬開いて高い方を挟み込んでください。空中の箱を手の上に乗せてストールすることもでき、箱が3秒以上浮いたままになってもストールと判定されます。10秒保つごとに加点されますが、風や足元に転がってくる道具が妨害します。");
           } else {
             modeHint.textContent = "両手で投げ、しゃがんで追って挟む";
             stage.setAttribute("aria-label", "シガーボックスのセンタースピン。両手で上にスワイプして投げ、投げた後は上下ドラッグで身体ごと沈んで箱を追いかけ、タップでキャッチします。");
@@ -1186,7 +1565,11 @@
             if (centerOf(track.side).state === "held" && (G.state === "ready" || G.state === "flying" || G.state === "caught")) {
               if (flick.speedUp >= 0.62 && upFromLow >= 30) {
                 var outwardVel = track.side * flick.vel.vx;
-                if (launchCenter(track.side, flick.strength, now, outwardVel)) track.thrown = true;
+                // Other finger parked as a pivot: 綺麗なガラス.
+                // Other finger sweeping up too: a center spin.
+                if ((G.state === "ready" || G.state === "caught") && isPivotHeld(track.side, now)) {
+                  if (launchGlass(track.side, flick.strength, now, outwardVel)) track.thrown = true;
+                } else if (launchCenter(track.side, flick.strength, now, outwardVel)) track.thrown = true;
               }
             }
           } else if (G.state === "flying") {
@@ -1246,7 +1629,11 @@
                 (G.state === "ready" || G.state === "flying" || G.state === "caught")) {
               var flick = flickStrength(track, now);
               if (track.maxY - p.y >= 85 && duration < 700 && flick.speedUp > 0.26) {
-                launchCenter(track.side, Math.max(0.3, flick.strength), now, track.side * flick.vel.vx);
+                if ((G.state === "ready" || G.state === "caught") && isPivotHeld(track.side, now)) {
+                  launchGlass(track.side, Math.max(0.3, flick.strength), now, track.side * flick.vel.vx);
+                } else {
+                  launchCenter(track.side, Math.max(0.3, flick.strength), now, track.side * flick.vel.vx);
+                }
                 return;
               }
             }
@@ -1287,6 +1674,12 @@
         stage.addEventListener("dblclick", function (e) { e.preventDefault(); });
 
         var keys = {};
+        // Keyboard pivot: hold the pivot side's outward key (A for a
+        // left pivot, → for a right pivot) while throwing with the
+        // other hand, and the throw becomes 綺麗なガラス.
+        function glassKeyPivot(liftSide) {
+          return liftSide < 0 ? !!keys.ArrowRight : !!keys.KeyA;
+        }
         window.addEventListener("keydown", function (e) {
           var now = performance.now();
           if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].indexOf(e.code) >= 0) e.preventDefault();
@@ -1317,7 +1710,11 @@
                 arm.upTimes.push(now);
                 if (arm.upTimes.length >= 4) {
                   arm.upTimes = [];
-                  launchCenter(arm.side, 0.75, now, 0.25);
+                  if ((G.state === "ready" || G.state === "caught") && glassKeyPivot(arm.side)) {
+                    launchGlass(arm.side, 0.75, now, 0.25);
+                  } else {
+                    launchCenter(arm.side, 0.75, now, 0.25);
+                  }
                 }
               }
             }
@@ -1352,7 +1749,11 @@
             if (now < arm.keyUntil && centerOf(arm.side).state === "held" &&
                 (G.state === "ready" || G.state === "flying" || G.state === "caught") &&
                 arm.y < homePos(arm.side).y - 42 && arm.vy < -0.18) {
-              launchCenter(arm.side, 0.75, now, 0.25);
+              if ((G.state === "ready" || G.state === "caught") && glassKeyPivot(arm.side)) {
+                launchGlass(arm.side, 0.75, now, 0.25);
+              } else {
+                launchCenter(arm.side, 0.75, now, 0.25);
+              }
             }
           });
         }
@@ -1866,6 +2267,12 @@
           // Hands may cross under a rising box to get into position;
           // contact begins as the box comes back down onto the hand.
           if (c.vy < -0.12) return false;
+          // During the first stage of 綺麗なガラス the hands travel
+          // in under the still-airborne high box to pinch the low one
+          // where it crossed to; a palm must not clip the high box's
+          // corner on the way through. (Once the low box is pinched, landing
+          // the high box on a hand and stalling it works as usual.)
+          if (G.glass && G.glass.phase === "low") return false;
           var g = geom();
           var hx = g.bw / 2, hy = g.bh / 2;
           var hand = handCollider(arm);
@@ -1955,6 +2362,10 @@
         // is never disturbed.
         function resolveEndTopContact(c, arm, now, h) {
           if (c.vy < -0.12) return false;
+          // 綺麗なガラス boxes cross between the end boxes; their
+          // corners sweep over the end boxes' top edges as they
+          // rotate, which must not catch and stall the fall.
+          if (G.glass) return false;
           var g = geom();
           var hx = g.bw / 2, hy = g.bh / 2;
           var topY = arm.y - hy;
@@ -2069,6 +2480,20 @@
             if (c.state === "held") {
               var p = heldCenterPos(c);
               c.x = p.x; c.y = p.y;
+            } else if (c.state === "pinched" && G.glass) {
+              // Pinched between the end boxes during 綺麗なガラス: it
+              // crossed to the lift side and stays stuck to that hand's
+              // end box, settling flat, so opening the lift hand
+              // carries the pair outward and closing it pinches the
+              // high box in on the pivot side.
+              var slotX = glassLowSlotX();
+              var slotY = armOf(G.glass.liftSide).y;
+              var kk = Math.min(1, dtMs / 45);
+              c.x += (slotX - c.x) * kk;
+              c.y += (slotY - c.y) * kk;
+              var flatAngle = Math.round(c.angle / Math.PI) * Math.PI;
+              c.angle += (flatAngle - c.angle) * kk;
+              c.vx = 0; c.vy = 0; c.angVel = 0;
             } else if (c.balance) {
               updateBalance(c, now, dtMs);
             } else if (c.state === "flying" || c.state === "falling") {
@@ -2899,10 +3324,31 @@
           // Stray props rolling in along the floor, in front of the legs.
           rollingProps.forEach(function (p) { drawProp(p, pal); });
 
-          // Catch guides at the outward crossing points.
+          // Catch guides at the outward crossing points. During the
+          // glass insert phase the high box's guide sits in its slot
+          // beside the pinched low box instead: grey while the hands
+          // still need to open, gold once there is room for it.
+          if (G.state === "flying" && G.glass && G.glass.phase === "insert") {
+            var gLow = centerOf(G.glass.pivotSide);
+            var gHigh = centerOf(G.glass.liftSide);
+            var slotGuideX = glassHighSlotX();
+            var gErr = angleErrorDeg(gHigh);
+            var gInZone = Math.abs(gHigh.y - gLow.y) < g.bh * 0.95 && gHigh.vy > 0;
+            ctx.save();
+            ctx.globalAlpha = gHigh.vy > -0.15 ? 0.95 : 0.45;
+            ctx.strokeStyle = gInZone && gErr <= 18 ? "#22c55e" :
+              gInZone && gErr > 40 ? "#e2483a" :
+              G.glass.opened ? "#f5b301" : pal.guide;
+            ctx.lineWidth = G.glass.opened ? 3.5 : 2;
+            ctx.setLineDash([8, 7]);
+            roundRect(slotGuideX - g.bw / 2, gLow.y - g.bh / 2, g.bw, g.bh, 8);
+            ctx.stroke();
+            ctx.restore();
+          }
           if (G.state === "flying") {
             var cy = catchY();
             flyingCenters().forEach(function (c) {
+              if (G.glass && G.glass.phase === "insert" && c.side === G.glass.liftSide) return;
               var px = predictedCatchX(c);
               var inZone = Math.abs(c.y - cy) < g.bh * 1.6 && c.vy > 0;
               var perfectZone = Math.abs(c.y - cy) < g.bh * 0.85 && c.vy > 0;
